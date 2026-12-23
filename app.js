@@ -9,9 +9,9 @@ import {
   getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult, onAuthStateChanged, signOut
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import { firebaseConfig, EMPRESA, DONOS } from "./firebase-config.js?v=1.0";
-import { criarGestao } from "./gestao.js?v=2.3";
+import { criarGestao } from "./gestao.js?v=2.5";
 
-const VERSAO = "2.3";
+const VERSAO = "2.5";
 const LOGO = `<img class="logo-img" src="imagens/logo.png" width="1152" height="266" alt="FC TECH">`;
 const LOGO_TOPO = `<img class="logo-topo" src="imagens/logo-topo.png" width="578" height="96" alt="FC TECH">`;
 const VAZIO_IMG = `<img class="vazio-img" src="imagens/lista-vazia.png" width="606" height="391" alt="">`;
@@ -141,7 +141,7 @@ if (configurado) {
 // vendas, compras, lucro, estoque, contas a receber e importação (gestao.js)
 const gestao = configurado ? criarGestao({
   $app, topo, nav, esc, reais, numIn, valIn, dataBR, hoje, parseIso, isoDe, semAcento, soDig, fmtFone, limpo, toast, falha: e => falha(e), modal, fecharModal: () => fecharModal(),
-  ir: h => ir(h), trocarPara: h => trocarPara(h), rota, dobra, listaLonga, linkWa, primeiroNome, numOS, aparelho, calc, VAZIO_IMG, PAGAMENTOS, base, db, fb: { collection, doc, writeBatch },
+  ir: h => ir(h), trocarPara: h => trocarPara(h), rota, dobra, listaLonga, campoQtd, linkWa, primeiroNome, numOS, aparelho, calc, VAZIO_IMG, PAGAMENTOS, base, db, fb: { collection, doc, writeBatch },
   cliPorId: id => cliPorId(id), cfg: () => cfg, oss: () => oss, clientes: () => clientes, editando: v => { editando = v; }
 }) : null;
 
@@ -166,6 +166,20 @@ function modal(html, ligar) {
 }
 const fecharModal = () => document.querySelector(".fundo-modal")?.remove();
 const falha = e => { console.error(e); toast("Erro: " + (e?.code || e?.message || e)); };
+
+/* ================= quantidade com − e + ================= */
+// attrs: atributos do input. min/max/passo valem só para os botões; digitar continua livre
+function campoQtd(attrs, valor, { min = 1, max = "", passo = 1 } = {}) {
+  return `<div class="qtd" data-min="${min}" data-max="${max}" data-valor-passo="${passo}"><button type="button" data-passo="-1" aria-label="Diminuir">−</button><input ${attrs} inputmode="decimal" value="${esc(valor)}"><button type="button" data-passo="1" aria-label="Aumentar">+</button></div>`;
+}
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-passo]"); if (!b) return;
+  const { min, max, valorPasso } = b.parentElement.dataset, inp = b.parentElement.querySelector("input");
+  let v = numIn(inp.value) + b.dataset.passo * valorPasso;
+  if (max !== "") v = Math.min(v, +max);
+  inp.value = valIn(Math.max(v, +min));
+  inp.dispatchEvent(new Event("input", { bubbles: true })); inp.dispatchEvent(new Event("change", { bubbles: true }));
+});
 
 /* ================= expandir e encolher ================= */
 // bloco que abre e fecha ao tocar; o app lembra o que estava aberto quando a tela é redesenhada
@@ -806,7 +820,7 @@ function telaOrcamento(id) {
     adicionar({ desc: p.nome, custo: c, valor: Math.ceil(c * (1 + margem)), tipo: "peca", produtoId: p.id });
   });
   $("#addMao").onclick = () => modal(`<h2>Mão de obra</h2><label for="d">Descrição</label><input id="d" value="Mão de obra">
-      <label for="h">Horas</label><input id="h" inputmode="decimal" value="1">
+      <label for="h">Horas</label>${campoQtd(`id="h"`, 1, { min: 0.5, passo: 0.5 })}
       <p class="peq mut" id="pv"></p>
       <div class="acoes"><button class="btn pri" id="ok">Adicionar</button><button class="btn" data-fechar>Cancelar</button></div>`, m => {
     const pv = () => m.querySelector("#pv").textContent = reais(numIn(m.querySelector("#h").value) * cfg.horaTecnica);

@@ -10,7 +10,7 @@ const CADA = [["mes", "Todo mês"], ["semana", "Toda semana"], ["ano", "Todo ano
 const COLECOES = ["vendas", "compras", "produtos", "movs", "contas"];
 
 export function criarGestao(k) {
-  const { $app, topo, nav, esc, reais, numIn, valIn, dataBR, hoje, parseIso, isoDe, semAcento, soDig, fmtFone, limpo, toast, falha, modal, fecharModal, ir, trocarPara, rota, dobra, listaLonga, fb, base, db } = k;
+  const { $app, topo, nav, esc, reais, numIn, valIn, dataBR, hoje, parseIso, isoDe, semAcento, soDig, fmtFone, limpo, toast, falha, modal, fecharModal, ir, trocarPara, rota, dobra, listaLonga, campoQtd, fb, base, db } = k;
   const D = { vendas: [], compras: [], produtos: [], movs: [], contas: [] };
   const $ = s => $app.querySelector(s);
   const col = n => fb.collection(base, n);
@@ -56,13 +56,18 @@ export function criarGestao(k) {
   const ehLigacao = m => m.tipo === "saida" && (m.origem === "montagem" || m.origem === "vinculo");
   const pecasDentro = p => D.movs.filter(m => ehLigacao(m) && m.origemId === p.id && (m.origem === "vinculo" || p.vinculado !== false));
   function vinculos() {
-    const v = new Map(), donos = new Map(D.produtos.map(p => [p.id, p]));
-    for (const m of D.movs) if (ehLigacao(m)) {
+    const v = new Map(), donos = new Map(D.produtos.map(p => [p.id, p])), ligs = D.movs.filter(ehLigacao);
+    // o produto ainda está com você: tem saldo, ou está dentro de outro que ainda está (SSD num PC, PC num kit…)
+    const presente = (id, vistos = []) => donos.has(id) && !vistos.includes(id) && (est(id).saldo > 0 || ligs.some(m => m.produtoId === id && presente(m.origemId, [...vistos, id])));
+    for (const m of ligs) {
       const dono = donos.get(m.origemId);
-      if (dono && est(dono.id).saldo > 0 && (m.origem === "vinculo" || dono.vinculado !== false)) v.set(m.produtoId, [...(v.get(m.produtoId) || []), { dono, qtd: m.qtd }]);
+      if (dono && presente(dono.id) && (m.origem === "vinculo" || dono.vinculado !== false)) v.set(m.produtoId, [...(v.get(m.produtoId) || []), { dono, qtd: m.qtd }]);
     }
     return v;
   }
+  const nPresas = em => soma(em, x => x.qtd);
+  const livres = n => `${Math.max(0, n)} ${n > 1 ? "livres" : "livre"}`;
+  const linhaPresa = (em, saldo) => em.length ? `<div class="l2 no-pc">🔒 ${nPresas(em)} ${nPresas(em) > 1 ? "vinculadas" : "vinculada"} · ${livres(saldo)}</div>${em.map(x => `<div class="l2">${x.qtd} em: ${esc(x.dono.nome)}</div>`).join("")}` : "";
   // tira a peça do saldo e soma o custo dela no produto que a recebeu
   function opsVincular(peca, dono, qtd, data) {
     const id = novoId("movs"), e = est(dono.id), custo = est(peca.id).medio * qtd, o = { data, origem: "vinculo", origemId: dono.id, par: id };
@@ -74,7 +79,7 @@ export function criarGestao(k) {
     const livre = est(peca.id).saldo;
     if (peca.id === dono.id) return toast("Escolha outro produto");
     modal(`<h2>Vincular peça</h2><p><b>${esc(peca.nome)}</b><br>vai para dentro de<br><b>${esc(dono.nome)}</b></p>
-      <div class="grade2"><div><label for="q">Quantidade (tem ${livre})</label><input id="q" inputmode="numeric" value="1"></div><div><label for="d">Data</label><input id="d" type="date" value="${hoje()}"></div></div>
+      <div class="grade2"><div><label for="q">Quantidade (tem ${livre})</label>${campoQtd(`id="q"`, 1, { max: livre })}</div><div><label for="d">Data</label><input id="d" type="date" value="${hoje()}"></div></div>
       <p class="peq mut">A peça sai do saldo e o custo dela passa para o custo do produto. Dá para retirar depois.</p>
       <div class="acoes"><button class="btn pri" id="ok">Vincular</button><button class="btn" data-fechar>Cancelar</button></div>`, m => {
       m.querySelector("#ok").onclick = async ev => {
@@ -123,7 +128,7 @@ export function criarGestao(k) {
   }
   const htmlParcelas = ini => `<div class="grade2">
       <div><label for="pEnt">Entrada já recebida</label><input id="pEnt" inputmode="decimal" value="0"></div>
-      <div><label for="pN">Nº de parcelas do restante</label><input id="pN" inputmode="numeric" value="1"></div>
+      <div><label for="pN">Nº de parcelas do restante</label>${campoQtd(`id="pN"`, 1)}</div>
       <div><label for="pVenc">1º vencimento</label><input id="pVenc" type="date" value="${somaMeses(ini || hoje(), 1)}"></div></div>`;
   const lerParcelas = (raiz, total, data) => gerarParcelas({ total, data, entrada: numIn(raiz.querySelector("#pEnt").value), n: parseInt(raiz.querySelector("#pN").value), venc: raiz.querySelector("#pVenc").value });
 
@@ -178,11 +183,12 @@ export function criarGestao(k) {
   function escolherPeca(aoEscolher, { novo = false, comSaldo = true, titulo = "Peça do estoque", fora = "", so = () => true } = {}) {
     modal(`<h2>${titulo}</h2><input id="bp" type="search" placeholder="Buscar peça"><div class="lista" id="lp" style="margin-top:10px"></div>
       <div class="acoes"><button type="button" class="btn" data-fechar>Fechar</button></div>`, m => {
-      const inp = m.querySelector("#bp"), lp = m.querySelector("#lp");
+      const inp = m.querySelector("#bp"), lp = m.querySelector("#lp"), vinc = vinculos();
       const des = () => {
         const t = semAcento(inp.value.trim()).split(/\s+/).filter(Boolean);
-        const l = D.produtos.filter(p => p.id !== fora && so(p) && t.every(x => semAcento(p.nome).includes(x))).map(p => [p, est(p.id)]).filter(([, e]) => !comSaldo || e.saldo > 0).slice(0, 40);
-        lp.innerHTML = l.map(([p, e]) => `<button type="button" class="item" data-p="${p.id}" style="text-align:left;font:inherit"><div class="meio"><div class="l1">${esc(p.nome)}</div><div class="l2">${esc(p.condicao || "")} · custo ${reais(e.medio)}</div></div><b>${e.saldo} un.</b></button>`).join("")
+        const l = D.produtos.filter(p => p.id !== fora && so(p) && t.every(x => semAcento(p.nome).includes(x))).map(p => [p, est(p.id), vinc.get(p.id) || []])
+          .filter(([, e, v]) => !comSaldo || e.saldo > 0 || v.length).sort((a, b) => (b[1].saldo > 0) - (a[1].saldo > 0)).slice(0, 80); // livres primeiro
+        lp.innerHTML = l.map(([p, e, v]) => `<button type="button" class="item ${comSaldo && e.saldo <= 0 ? "presa" : ""}" data-p="${p.id}" ${comSaldo && e.saldo <= 0 ? "disabled" : ""} style="text-align:left;font:inherit"><div class="meio"><div class="l1">${esc(p.nome)}</div><div class="l2">${esc(p.condicao || "")} · custo ${reais(e.medio)}</div>${linhaPresa(v, e.saldo)}</div><b>${comSaldo && e.saldo <= 0 ? "0 livre" : `${e.saldo} ${v.length ? (e.saldo > 1 ? "livres" : "livre") : "un."}`}</b></button>`).join("")
           + (novo && inp.value.trim() ? `<button type="button" class="btn" id="np">+ Cadastrar "${esc(inp.value.trim())}"</button>` : "")
           || `<p class="mut">${novo ? "Digite o nome para buscar ou cadastrar." : "Nada com saldo encontrado. Se ainda não está no estoque, cadastre primeiro pelo + do Estoque."}</p>`;
       };
@@ -203,7 +209,7 @@ export function criarGestao(k) {
         return `<div style="border-bottom:1px solid var(--linha);padding:8px 0">
           <div class="entre"><b>${esc(i.nome)}</b><button type="button" class="btn peq perigo" data-rem="${n}" aria-label="Remover">✕</button></div>
           <div class="grade2" style="grid-template-columns:1fr 1fr;margin-top:4px">
-            <div><label style="margin-top:0">Quantidade</label><input data-n="${n}" data-c="qtd" inputmode="numeric" value="${valIn(i.qtd)}"></div>
+            <div><label style="margin-top:0">Quantidade</label>${campoQtd(`data-n="${n}" data-c="qtd"`, valIn(i.qtd))}</div>
             <div><label style="margin-top:0">${entrada ? "Valor pago por unidade" : "Custo por unidade"}</label><input data-n="${n}" data-c="custoUn" inputmode="decimal" value="${valIn(i.custoUn)}"></div>
             ${entrada && !i.produtoId ? `<div><label style="margin-top:0">Condição</label><select data-n="${n}" data-c="condicao">${["Novo", "Usado"].map(c => `<option ${i.condicao === c ? "selected" : ""}>${c}</option>`).join("")}</select></div>
               <div><label style="margin-top:0">Categoria</label><select data-n="${n}" data-c="categoria">${opcoesCat(i.categoria || adivinhar(i.nome))}</select></div>` : ""}</div>
@@ -421,16 +427,16 @@ export function criarGestao(k) {
       const cat = categoriaDe(p), em = vinc.get(p.id) || [];
       return { p, e: est(p.id), cat, em, texto: semAcento([p.nome, p.condicao, cat, dentro.get(p.id) || ""].join(" ")) };
     });
-    const linha = ({ p, e, em }) => `<a class="item" href="#/estoque/${p.id}"><div class="num">${e.saldo}</div><div class="meio"><div class="l1">${esc(p.nome)}</div><div class="l2">${esc(p.condicao || "")} · custo médio ${reais(e.medio)}</div>
-      ${em.map(x => `<div class="l2 no-pc">🔗 ${x.qtd} em: ${esc(x.dono.nome)}</div>`).join("")}</div><b>${reais(e.total)}</b></a>`;
+    const linha = ({ p, e, em }) => `<a class="item ${em.length && e.saldo <= 0 ? "presa" : ""}" href="#/estoque/${p.id}"><div class="num">${e.saldo}</div><div class="meio"><div class="l1">${esc(p.nome)}</div><div class="l2">${esc(p.condicao || "")} · custo médio ${reais(e.medio)}</div>
+      ${linhaPresa(em, e.saldo)}</div><b>${reais(e.total)}</b></a>`;
     const desenhar = () => {
       const t = semAcento(busca.trim()).split(/\s+/).filter(Boolean);
-      // na pesquisa, a peça que está dentro de outro produto aparece mesmo com saldo zero
-      const l = linhas.filter(({ e, em, texto }) => (filtro === "todos" || (filtro === "com" ? e.saldo !== 0 || (t.length && em.length) : e.saldo <= 0)) && t.every(x => texto.includes(x)));
+      // a peça que está dentro de outro produto aparece mesmo com saldo zero, marcada como bloqueada
+      const l = linhas.filter(({ e, em, texto }) => (filtro === "todos" || (filtro === "com" ? e.saldo !== 0 || em.length : e.saldo <= 0 && !em.length)) && t.every(x => texto.includes(x)));
       $("#lista").innerHTML = CATS_ESTOQUE.concat([...new Set(l.map(x => x.cat))].filter(c => !CATS_ESTOQUE.includes(c))).map(c => {
         const g = l.filter(x => x.cat === c).sort((a, b) => b.e.total - a.e.total || semAcento(a.p.nome).localeCompare(semAcento(b.p.nome)));
         if (!g.length) return "";
-        const cab = `${soma(g, x => x.e.saldo)} un. · ${reais(soma(g, x => x.e.total))}`, itens = `<div class="lista">${g.map(linha).join("")}</div>`;
+        const presas = soma(g, x => nPresas(x.em)), cab = `${soma(g, x => x.e.saldo)} un.${presas ? ` · 🔒 ${presas} ${presas > 1 ? "vinculadas" : "vinculada"}` : ""} · ${reais(soma(g, x => x.e.total))}`, itens = `<div class="lista">${g.map(linha).join("")}</div>`;
         return t.length ? `<h3 class="entre cat-busca"><span>${esc(c)}</span><span>${cab}</span></h3>${itens}` : dobra("est-" + c, esc(c), cab, itens);
       }).join("") || `<div class="vazio">${D.produtos.length ? "Nenhuma peça encontrada." : `Estoque vazio. Cadastre pelo <b>+</b> ou <a href="#/importar">importe a planilha</a>.`}</div>`;
     };
@@ -458,7 +464,7 @@ export function criarGestao(k) {
       <label for="cond">Condição</label><select id="cond">${["Novo", "Usado", ...(p?.montagem ? ["Montado"] : [])].map(c => `<option ${p?.condicao === c ? "selected" : ""}>${c}</option>`).join("")}</select>
       <label for="cat">Categoria</label><select id="cat">${opcoesCat(p ? categoriaDe(p) : "Outros")}</select>
       ${p?.montagem ? `<label class="check" style="margin-top:12px"><input type="checkbox" id="vinc" ${p.vinculado !== false ? "checked" : ""}> Mostrar este PC ao pesquisar as peças dele</label>` : ""}
-      ${p ? "" : `<div class="grade2"><div><label for="qtd">Quantidade que já tem</label><input id="qtd" inputmode="numeric" value="1"></div><div><label for="vu">Custo por unidade</label><input id="vu" inputmode="decimal" placeholder="0,00"></div></div>
+      ${p ? "" : `<div class="grade2"><div><label for="qtd">Quantidade que já tem</label>${campoQtd(`id="qtd"`, 1, { min: 0 })}</div><div><label for="vu">Custo por unidade</label><input id="vu" inputmode="decimal" placeholder="0,00"></div></div>
         <p class="peq mut">Se for uma compra de agora, registre em Compras: ela já dá a entrada aqui.</p>`}
       <label for="obs">Observação</label><input id="obs" value="${esc(p?.obs || "")}">
       <button class="btn pri bloco" type="submit" style="margin-top:14px">Salvar</button></form>`;
@@ -487,12 +493,12 @@ export function criarGestao(k) {
     const em = vinculos().get(id) || [], pecas = pecasDentro(p);
     const podeDesmontar = p.montagem && e.saldo > 0 && !movs.some(m => m.tipo === "saida");
     $app.innerHTML = topo(esc(p.nome), "#/estoque") + `<div class="card"><h2>${esc(p.nome)}</h2>
-      <div class="grade2"><div class="dado"><div class="r">Em estoque</div><span class="total">${e.saldo} un.</span>${sep ? `<div class="peq mut">${sep} separada(s) para OS aprovada</div>` : ""}</div>
+      <div class="grade2"><div class="dado"><div class="r">Em estoque</div><span class="total">${em.length ? livres(e.saldo) : `${e.saldo} un.`}</span>${em.length ? `<div class="peq no-pc">🔒 ${nPresas(em)} ${nPresas(em) > 1 ? "vinculadas" : "vinculada"}</div>` : ""}${sep ? `<div class="peq mut">${sep} separada(s) para OS aprovada</div>` : ""}</div>
         <div class="dado"><div class="r">Custo médio · valor total</div><b>${reais(e.medio)}</b> · ${reais(e.total)}</div>
         <div class="dado"><div class="r">Categoria · condição</div>${esc(categoriaDe(p))} · ${esc(p.condicao || "-")}</div><div class="dado"><div class="r">Entraram / saíram</div>${e.ent} / ${e.sai}</div></div>
-      ${em.length ? `<div class="dado"><div class="r">Está dentro de</div>${em.map(x => `🔗 ${x.qtd} un. em <a href="#/estoque/${x.dono.id}">${esc(x.dono.nome)}</a>`).join("<br>")}</div>` : ""}
+      ${em.length ? `<div class="dado"><div class="r">🔒 Vinculada: está dentro de</div>${em.map(x => `🔗 ${x.qtd} un. em <a href="#/estoque/${x.dono.id}">${esc(x.dono.nome)}</a>`).join("<br>")}</div>` : ""}
       ${p.obs && !pecas.length ? `<div class="dado"><div class="r">Observação</div><div class="longo">${esc(p.obs)}</div></div>` : ""}
-      <div class="acoes"><button class="btn ok" data-mov="entrada">+ Entrada</button><button class="btn" data-mov="saida">− Dar baixa</button>${e.saldo > 0 ? `<button class="btn" id="vincA">Colocar em outro produto</button><button class="btn" id="vincDe">Adicionar peça neste</button>` : ""}<a class="btn" href="#/estoque/${id}/editar">Editar</a>
+      <div class="acoes"><button class="btn ok" data-mov="entrada">+ Entrada</button><button class="btn" data-mov="saida" ${e.saldo > 0 ? "" : "disabled"}>− Dar baixa</button>${e.saldo > 0 ? `<button class="btn" id="vincA">Colocar em outro produto</button><button class="btn" id="vincDe">Adicionar peça neste</button>` : ""}<a class="btn" href="#/estoque/${id}/editar">Editar</a>
         ${podeDesmontar ? `<button class="btn" id="desmontar">Desmontar PC</button>` : ""}</div></div>
       ${pecas.length ? dobra("pc-" + id, `Peças dentro dele (${pecas.length})`, "", `<div class="lista">${pecas.map(m => { const x = porId("produtos", m.produtoId); return `<a class="item" href="#/estoque/${m.produtoId}"><div class="num">${m.qtd}</div><div class="meio"><div class="l1">${esc(x?.nome || "Peça excluída")}</div><div class="l2">${x ? esc(categoriaDe(x)) : ""}</div></div>${m.origem === "vinculo" && e.saldo > 0 ? `<button class="btn peq" data-tirar="${m.par}">Retirar</button>` : ""}</a>`; }).join("")}</div>`, true) : ""}
       <h3>Movimentações (${movs.length})</h3><div class="lista">${listaLonga(movs.map(m => { const h = link(m); return `<${h ? `a href="${h}"` : "div"} class="item" style="${h ? "" : "cursor:default"}"><span class="tag ${m.tipo === "entrada" ? "st-pronto" : m.tipo === "custo" ? "" : "st-peca"}">${m.tipo === "custo" ? "🔗" : (m.tipo === "entrada" ? "+" : "−") + m.qtd}</span>
@@ -501,7 +507,7 @@ export function criarGestao(k) {
       ${movs.length ? "" : `<button class="btn perigo" id="excluir" style="margin-top:14px">Excluir peça</button>`}` + nav("estoque");
     $app.querySelectorAll("[data-mov]").forEach(b => b.onclick = () => {
       const entrada = b.dataset.mov === "entrada";
-      modal(`<h2>${entrada ? "Entrada no estoque" : "Dar baixa no estoque"}</h2>${entrada ? "" : `<label for="mot">Motivo</label><select id="mot">${[...MOTIVOS, OUTRO_MOTIVO].map(x => `<option>${x}</option>`).join("")}</select>`}<div class="grade2"><div><label for="q">Quantidade</label><input id="q" inputmode="numeric" value="1"></div>
+      modal(`<h2>${entrada ? "Entrada no estoque" : "Dar baixa no estoque"}</h2>${entrada ? "" : `<label for="mot">Motivo</label><select id="mot">${[...MOTIVOS, OUTRO_MOTIVO].map(x => `<option>${x}</option>`).join("")}</select>`}<div class="grade2"><div><label for="q">Quantidade${entrada ? "" : ` (tem ${e.saldo})`}</label>${campoQtd(`id="q"`, 1, { max: entrada ? "" : e.saldo })}</div>
         ${entrada ? `<div><label for="vu">Custo por unidade</label><input id="vu" inputmode="decimal" value="${valIn(e.medio)}"></div>` : ""}
         <div><label for="d">Data</label><input id="d" type="date" value="${hoje()}"></div></div>
         <label for="o">${entrada ? "Motivo" : "Detalhe (opcional)"}</label><input id="o" placeholder="${entrada ? "Ex.: retirada de outro PC" : "Ex.: garantia do PC de um cliente"}">
@@ -531,13 +537,13 @@ export function criarGestao(k) {
   const PARTES = [["Processador", "Processadores"], ["Placa-mãe", "Placas-mãe"], ["Kit de placa e processador", "Kits de placa e processador"], ["Memória RAM", "Memória RAM"], ["Placa de vídeo", "Placas de vídeo"], ["SSD e HD", "SSD e HD"], ["Fonte", "Fontes"], ["Gabinete", "Gabinetes"], ["Coolers e fans", "Coolers e fans"], ["Monitor", "Monitores"], ["Teclado, mouse e mousepad", "Teclado, mouse e mousepad"], ["Cabos e adaptadores", "Cabos e adaptadores"], ["Outras peças", ""]];
   function telaMontar() {
     k.editando(true);
-    const partes = PARTES.map(([nome, cat]) => {
+    const vinc = vinculos(), partes = PARTES.map(([nome, cat]) => {
       const so = p => { const c = categoriaDe(p); return cat ? c === cat : c !== "PCs montados" && !PARTES.some(x => x[1] === c); };
-      return { nome, so, itens: [], tem: D.produtos.filter(p => so(p) && est(p.id).saldo > 0).length };
+      return { nome, so, itens: [], tem: D.produtos.filter(p => so(p) && est(p.id).saldo > 0).length, presas: D.produtos.filter(p => so(p) && vinc.has(p.id)).length };
     });
     const todos = () => partes.flatMap(p => p.itens);
-    $app.innerHTML = topo("Montar PC", "#/estoque") + `<div class="card"><h3>Peças</h3>${partes.map((p, i) => `<div class="parte"><div class="entre"><div><b>${p.nome}</b><div class="peq mut">${p.tem ? `${p.tem} ${p.tem > 1 ? "opções" : "opção"} no estoque` : "nada no estoque"}</div></div>
-        <button class="btn peq" data-parte="${i}" aria-label="Adicionar ${p.nome}" ${p.tem ? "" : "disabled"}>+ Adicionar</button></div><div data-itens="${i}"></div></div>`).join("")}
+    $app.innerHTML = topo("Montar PC", "#/estoque") + `<div class="card"><h3>Peças</h3>${partes.map((p, i) => `<div class="parte"><div class="entre"><div><b>${p.nome}</b><div class="peq mut">${p.tem ? `${p.tem} ${p.tem > 1 ? "opções" : "opção"} no estoque` : p.presas ? "nada livre" : "nada no estoque"}${p.presas ? ` · 🔒 ${p.presas} em uso` : ""}</div></div>
+        <button class="btn peq" data-parte="${i}" aria-label="Adicionar ${p.nome}" ${p.tem || p.presas ? "" : "disabled"}>+ Adicionar</button></div><div data-itens="${i}"></div></div>`).join("")}
         <p class="peq mut">Dá para colocar mais de uma peça no mesmo campo. Se uma peça estiver no campo errado, troque a categoria dela em Estoque → Editar.</p></div>
       <div class="card"><div class="grade2"><div><label for="margem">Margem (%)</label><input id="margem" inputmode="decimal" value="${valIn(cfg().margemPC)}"></div>
         <div class="dado"><div class="r" style="margin-top:10px">Custo das peças</div><span class="total" id="custo"></span></div></div>

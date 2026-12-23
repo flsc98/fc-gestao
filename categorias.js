@@ -24,3 +24,17 @@ const REGRAS = [
 ];
 export const adivinhar = nome => { const n = sem(nome); return (REGRAS.find(([, r]) => r.test(n)) || ["Outros"])[0]; };
 export const categoriaDe = p => p.categoria || (p.montagem ? "PCs montados" : adivinhar(p.nome));
+
+/* Categorias de compra. As compras antigas guardam só o texto da planilha (grupo), que é encaixado aqui. */
+export const CATS_COMPRA = ["Estoque", "Ferramenta", "Reparo", "Marketing", "Outros"];
+export function categoriaCompra(c) {
+  if (c.categoria) return c.categoria;
+  const g = sem(c.grupo).trim();
+  if (/estoque/.test(g)) return "Estoque";
+  if (/ferrament/.test(g)) return "Ferramenta";
+  if (/reparo|conserto/.test(g)) return "Reparo";
+  if (/publicidade|marketing|anuncio/.test(g)) return "Marketing";
+  return !g || /^outros?$/.test(g) ? "Outros" : "Estoque"; // nome de aparelho (A32, iPhone 13…): comprado para revender
+}
+// o aparelho ou conserto da compra, quando o texto não é só o nome de uma categoria
+export const referenciaCompra = c => /^(estoque|ferramentas?|reparo|publicidade|marketing|outros?)\b/.test(sem(c.grupo).trim()) ? "" : String(c.grupo || "").trim();

@@ -1,16 +1,17 @@
-/* FC TECH Gestão — Fase 1: clientes e ordens de serviço.
-   Um único arquivo de app: rotas por "#/...", dados ao vivo do Firestore (com cópia offline no aparelho). */
+/* FC TECH Gestão — clientes e ordens de serviço (vendas, compras, estoque, contas e importação ficam no gestao.js).
+    rotas por "#/...", dados ao vivo do Firestore (com cópia offline no aparelho). */
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import {
   initializeFirestore, getFirestore, persistentLocalCache, persistentMultipleTabManager,
-  collection, doc, onSnapshot, addDoc, setDoc, updateDoc, deleteDoc
+  collection, doc, onSnapshot, addDoc, setDoc, updateDoc, deleteDoc, writeBatch
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import {
   getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult, onAuthStateChanged, signOut
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import { firebaseConfig, EMPRESA, DONOS } from "./firebase-config.js?v=1.0";
+import { criarGestao } from "./gestao.js?v=2.0";
 
-const VERSAO = "1.1";
+const VERSAO = "2.0";
 const LOGO = `<img class="logo-img" src="imagens/logo.png" width="1152" height="266" alt="FC TECH">`;
 const LOGO_TOPO = `<img class="logo-topo" src="imagens/logo-topo.png" width="578" height="96" alt="FC TECH">`;
 const VAZIO_IMG = `<img class="vazio-img" src="imagens/lista-vazia.png" width="606" height="391" alt="">`;
@@ -42,6 +43,7 @@ const CFG_PADRAO = {
   documento: "",
   horaTecnica: 80,
   margem: 30,
+  margemPC: 60,
   diagnostico: 50,
   domItajai: 30,
   domRegiao: 50,
@@ -82,7 +84,7 @@ const somaDias = (k, n) => { const d = parseIso(k); d.setDate(d.getDate() + n); 
 const dataBR = k => k ? parseIso(k).toLocaleDateString("pt-BR") : "";
 const dataHora = ms => ms ? new Date(ms).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit" }) : "";
 const num = v => { const n = parseFloat(String(v ?? "").replace(/\./g, "").replace(",", ".")); return isFinite(n) ? n : 0; };
-const numIn = v => { const s = String(v ?? "").trim(); if (/^\d+([.,]\d+)?$/.test(s)) return parseFloat(s.replace(",", ".")); return num(s); };
+const numIn = v => { const s = String(v ?? "").trim(); if (/^\d{1,3}(\.\d{3})+$/.test(s)) return parseFloat(s.replace(/\./g, "")); if (/^\d+([.,]\d+)?$/.test(s)) return parseFloat(s.replace(",", ".")); return num(s); };
 const reais = v => (+v || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 const valIn = v => (Math.round((+v || 0) * 100) / 100).toString().replace(".", ",");
 const ceil10 = v => Math.ceil((+v || 0) / 10) * 10;
@@ -136,6 +138,12 @@ if (configurado) {
   colCli = collection(base, "clientes");
   colOS = collection(base, "os");
 }
+// vendas, compras, lucro, estoque, contas a receber e importação (gestao.js)
+const gestao = configurado ? criarGestao({
+  $app, topo, nav, esc, reais, numIn, valIn, dataBR, hoje, parseIso, isoDe, semAcento, soDig, fmtFone, limpo, toast, falha: e => falha(e), modal, fecharModal: () => fecharModal(),
+  ir: h => ir(h), trocarPara: h => trocarPara(h), rota, linkWa, primeiroNome, numOS, aparelho, calc, VAZIO_IMG, PAGAMENTOS, base, db, fb: { collection, doc, writeBatch },
+  cliPorId: id => cliPorId(id), cfg: () => cfg, oss: () => oss, clientes: () => clientes, editando: v => { editando = v; }
+}) : null;
 
 const cliPorId = id => clientes.find(c => c.id === id);
 const osPorId = id => oss.find(o => o.id === id);
@@ -205,6 +213,7 @@ const TEMPLATES = [["recebido", "Recebimento"], ["aprovacao", "Orçamento"], ["p
 /* ================= gravação ================= */
 const agora = () => Date.now();
 async function salvarOS(id, dados) { dados.atualizado = agora(); await updateDoc(doc(colOS, id), limpo(dados)); }
+const opStatus = (os, st, extra) => ({ t: "upd", c: "os", id: os.id, d: { status: st, historico: [...(os.historico || []), { st, em: agora() }], ...extra, atualizado: agora() } });
 async function mudarStatus(os, st, extra = {}) {
   const hist = [...(os.historico || []), { st, em: agora() }];
   await salvarOS(os.id, { status: st, historico: hist, ...extra });
@@ -225,7 +234,8 @@ function topo(titulo, voltar) {
     <div class="tit">${titulo}</div></div>`;
 }
 function nav(ativo) {
-  const it = [["inicio", "🏠", "Início"], ["os", "🛠️", "Ordens"], ["clientes", "👥", "Clientes"], ["ajustes", "⚙️", "Ajustes"]];
+  if (ativo === "clientes" || ativo === "ajustes") ativo = "mais";
+  const it = [["inicio", "🏠", "Início"], ["os", "🛠️", "Ordens"], ["vendas", "💵", "Vendas"], ["estoque", "📦", "Estoque"], ["mais", "☰", "Mais"]];
   return `<nav class="nav">${it.map(([r, i, t]) => `<a href="#/${r}" class="${ativo === r ? "ativo" : ""}"><span>${i}</span>${t}</a>`).join("")}</nav>`;
 }
 document.addEventListener("click", e => {
@@ -239,7 +249,7 @@ function render() {
   if (!user) return telaLogin();
   if (!DONOS.includes(user.email)) return telaSemAcesso();
   if (erroDados) { $app.innerHTML = topo(`${LOGO_TOPO}`) + `<div class="aviso erro">${esc(erroDados)}</div><button class="btn" id="sair">Sair</button>`; $app.querySelector("#sair").onclick = () => signOut(auth); return; }
-  if (!carregado.cfg || !carregado.cli || !carregado.os) { $app.innerHTML = `<div class="login"><div class="mut">Carregando dados…</div></div>`; return; }
+  if (!carregado.cfg || !carregado.cli || !carregado.os || !gestao.COLECOES.every(c => carregado[c])) { $app.innerHTML = `<div class="login"><div class="mut">Carregando dados…</div></div>`; return; }
 
   const { partes: p, q } = rota();
   const [a, b, c] = p;
@@ -254,6 +264,7 @@ function render() {
   if (a === "clientes" && b) return telaCliente(b);
   if (a === "clientes") return telaClientes();
   if (a === "ajustes") return telaAjustes();
+  if (gestao.abrir(p, q)) return;
   return telaInicio();
 }
 
@@ -298,6 +309,12 @@ function ouvir() {
   parar.push(onSnapshot(base, s => { cfg = { ...CFG_PADRAO, ...(s.data()?.cfg || {}) }; carregado.cfg = true; redesenhar(); }, erro));
   parar.push(onSnapshot(colCli, s => { clientes = s.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => semAcento(a.nome).localeCompare(semAcento(b.nome))); carregado.cli = true; redesenhar(); }, erro));
   parar.push(onSnapshot(colOS, s => { oss = s.docs.map(d => ({ id: d.id, ...d.data() })); carregado.os = true; redesenhar(); }, erro));
+  for (const c of gestao.COLECOES) parar.push(onSnapshot(collection(base, c), s => {
+    gestao.D[c] = s.docs.map(d => ({ id: d.id, ...d.data() }));
+    if (c === "produtos") gestao.D[c].sort((a, b) => semAcento(a.nome).localeCompare(semAcento(b.nome)));
+    if (c === "movs") gestao.recalcular();
+    carregado[c] = true; redesenhar();
+  }, erro));
 }
 
 /* ================= início ================= */
@@ -322,6 +339,7 @@ function telaInicio() {
     <div class="stats">
       ${STATUS.filter(s => s.id !== "entregue").map(s => `<a class="stat" href="#/os?st=${s.id}" style="text-decoration:none;color:inherit"><b>${abertas.filter(o => o.status === s.id).length}</b><small>${s.nome}</small></a>`).join("")}
     </div>
+    ${gestao.cartoesInicio()}
     <div class="card"><div class="entre"><div><div class="mut peq">Entregues em ${new Date().toLocaleDateString("pt-BR", { month: "long" })}</div><b>${entreguesMes.length} OS · ${reais(fatMes)}</b></div>
       <div style="text-align:right"><div class="mut peq">Lucro (serviço − peças)</div><b>${reais(lucroMes)}</b></div></div>
       <div class="mut peq" style="margin-top:6px">${garantias} aparelho(s) em garantia</div></div>
@@ -562,9 +580,9 @@ function telaOS(id) {
   $("#reabrir")?.addEventListener("click", async () => {
     try { await salvarOS(os.id, { "orcamento.situacao": "pendente", historico: [...(os.historico || []), { st: os.status, txt: "Orçamento voltou para pendente", em: agora() }] }); } catch (e) { falha(e); }
   });
-  $("#excluir").onclick = () => modal(`<h2>Excluir a OS ${numOS(os.num)}?</h2><p class="mut">Isso não pode ser desfeito.</p>
+  $("#excluir").onclick = () => modal(`<h2>Excluir a OS ${numOS(os.num)}?</h2><p class="mut">Peças do estoque usadas nela voltam para o saldo e as parcelas a receber são apagadas. Isso não pode ser desfeito.</p>
     <div class="acoes"><button class="btn perigo" id="sim">Excluir</button><button class="btn" data-fechar>Cancelar</button></div>`, m => {
-      m.querySelector("#sim").onclick = async () => { try { await deleteDoc(doc(colOS, os.id)); fecharModal(); toast("OS excluída"); ir("#/os"); } catch (e) { falha(e); } };
+      m.querySelector("#sim").onclick = async () => { try { await gestao.gravar([{ t: "del", c: "os", id: os.id }, ...gestao.opsDesfazerOS(os.id)]); fecharModal(); toast("OS excluída"); ir("#/os"); } catch (e) { falha(e); } };
     });
 }
 
@@ -576,15 +594,20 @@ function perguntarWa(os, tipo, titulo) {
     <button class="btn" data-fechar>Agora não</button></div>`);
 }
 
-async function trocarStatus(os, st) {
+async function trocarStatus(os, st, confirmado) {
   if (st === os.status) return;
+  const desfazer = os.status === "entregue" ? gestao.opsDesfazerOS(os.id) : [];
+  if (desfazer.length && !confirmado) return modal(`<h2>Desfazer a entrega?</h2><p class="mut">As peças voltam para o estoque e as parcelas a receber desta OS são apagadas, inclusive as já pagas.</p>
+    <div class="acoes"><button class="btn perigo" id="sim">Desfazer entrega</button><button class="btn" data-fechar>Cancelar</button></div>`, m => {
+    m.querySelector("#sim").onclick = () => { fecharModal(); trocarStatus(os, st, true); };
+  });
   if (st === "entregue") return modalEntrega(os);
   if (st === "aprovacao" && !(os.orcamento?.itens || []).length) { toast("Monte o orçamento primeiro"); return ir(`#/os/${os.id}/orcamento`); }
   try {
     const extra = {};
     if (os.status === "entregue") { extra.entregueEm = null; extra.garantiaAte = null; extra.garantiaDias = null; extra.pagamento = null; }
     if (st === "pronto") extra.prontoEm = hoje();
-    await mudarStatus(os, st, extra);
+    await gestao.gravar([opStatus(os, st, extra), ...desfazer]);
     const atual = { ...os, status: st, ...extra };
     if (["aprovacao", "peca", "reparo", "pronto"].includes(st)) perguntarWa(atual, st, `Status: ${stNome(st)}`);
     else toast(`Status: ${stNome(st)}`);
@@ -631,11 +654,13 @@ function modalEntrega(os) {
     <div class="grade2">
       <div><label for="data">Data da entrega</label><input id="data" type="date" value="${hoje()}"></div>
       <div><label for="forma">Pagamento</label><select id="forma">${PAGAMENTOS.map(p => `<option>${p}</option>`).join("")}</select></div>
-      <div><label for="valor">Valor recebido</label><input id="valor" inputmode="decimal" value="${valIn(total)}"></div>
+      <div><label for="valor">Valor (recebido ou a receber)</label><input id="valor" inputmode="decimal" value="${valIn(total)}"></div>
       <div><label for="dias">Garantia (dias)</label><input id="dias" inputmode="numeric" value="${recusado ? 0 : garantiaPadrao(os)}"></div>
     </div>
+    <div id="fiado" hidden>${gestao.htmlParcelas()}</div>
     <p class="peq mut">Total da OS: ${reais(total)}. Com garantia 0, não sai termo de garantia.</p>
     <div class="acoes"><button class="btn ok" id="ok">Confirmar entrega</button><button class="btn" data-fechar>Cancelar</button></div>`, m => {
+    m.querySelector("#forma").onchange = e => { m.querySelector("#fiado").hidden = !e.target.value.startsWith("A receber"); };
     m.querySelector("#ok").onclick = async () => {
       try {
         const data = m.querySelector("#data").value || hoje(), dias = Math.max(0, parseInt(m.querySelector("#dias").value) || 0);
@@ -644,7 +669,9 @@ function modalEntrega(os) {
           entregueEm: data, garantiaDias: dias, garantiaAte: dias ? somaDias(data, dias) : null,
           pagamento: { forma, valor, pago: !forma.startsWith("A receber") }
         };
-        await mudarStatus(os, "entregue", extra);
+        const parcelas = extra.pagamento.pago || valor <= 0 ? [] : gestao.lerParcelas(m, valor, data);
+        if (parcelas.length && parcelas.every(p => p.pago)) extra.pagamento.pago = true;
+        await gestao.gravar([opStatus(os, "entregue", extra), ...gestao.opsEntregaOS(os, data, valor, parcelas)]);
         const atual = { ...os, status: "entregue", ...extra };
         const fone = cliPorId(os.clienteId)?.fone || os.clienteFone;
         modal(`<h2>Entregue!</h2>${dias ? `<p>Garantia até <b>${dataBR(extra.garantiaAte)}</b>.</p>` : ""}
@@ -663,6 +690,7 @@ function modalEntrega(os) {
 function telaOrcamento(id) {
   const os = osPorId(id);
   if (!os) return ir("#/os");
+  if (os.status === "entregue") return trocarPara(`#/os/${os.id}`); // depois da entrega, o orçamento já deu baixa no estoque
   editando = true;
   let itens = limpo(os.orcamento?.itens || []);
   const margem = (+cfg.margem || 0) / 100;
@@ -672,13 +700,14 @@ function telaOrcamento(id) {
     <div class="card"><h3>Adicionar</h3>
       <div class="lin">
         <button class="btn" id="addServ">Serviço da tabela</button>
-        <button class="btn" id="addPeca">Peça</button>
+        <button class="btn" id="addEst">Peça do estoque</button>
+        <button class="btn" id="addPeca">Outra peça</button>
         <button class="btn" id="addMao">Mão de obra</button>
         <button class="btn" id="addTaxa">Taxa de domicílio</button>
         <button class="btn" id="addLivre">Item livre</button>
         <button class="btn" id="addDesc">Desconto</button>
       </div>
-      <p class="peq mut">Peça: o preço ao cliente sai do custo + ${cfg.margem}% de margem (dá para mudar). Mão de obra: ${reais(cfg.horaTecnica)} por hora.</p>
+      <p class="peq mut">Peça: o preço ao cliente sai do custo + ${cfg.margem}% de margem (dá para mudar). Mão de obra: ${reais(cfg.horaTecnica)} por hora. A peça do estoque dá baixa sozinha quando a OS é entregue; para usar duas iguais, adicione duas vezes.</p>
     </div>
     <div class="card"><h3>Itens</h3><div id="itens"></div>
       <div class="entre" style="margin-top:10px"><div class="peq mut" id="resumo"></div><div class="total" id="total"></div></div>
@@ -732,6 +761,10 @@ function telaOrcamento(id) {
     const pv = () => m.querySelector("#pv").textContent = "Preço ao cliente: " + reais(Math.ceil(numIn(m.querySelector("#c").value) * (1 + margem)));
     m.querySelector("#c").oninput = pv; pv(); m.querySelector("#d").focus();
     m.querySelector("#ok").onclick = () => { const c = numIn(m.querySelector("#c").value); adicionar({ desc: m.querySelector("#d").value.trim() || "Peça", custo: c, valor: Math.ceil(c * (1 + margem)), tipo: "peca" }); };
+  });
+  $("#addEst").onclick = () => gestao.escolherPeca((p, e) => {
+    const c = Math.round(e.medio * 100) / 100;
+    adicionar({ desc: p.nome, custo: c, valor: Math.ceil(c * (1 + margem)), tipo: "peca", produtoId: p.id });
   });
   $("#addMao").onclick = () => modal(`<h2>Mão de obra</h2><label for="d">Descrição</label><input id="d" value="Mão de obra">
       <label for="h">Horas</label><input id="h" inputmode="decimal" value="1">
@@ -794,7 +827,7 @@ function telaClientes() {
       return `<a class="item" href="#/clientes/${c.id}"><div class="meio"><div class="l1">${esc(c.nome)}</div><div class="l2">${esc(fmtFone(c.fone)) || "sem telefone"}</div></div><span class="mut peq">${n} OS</span></a>`;
     }).join("") || `<div class="vazio">${clientes.length ? "Nenhum cliente encontrado." : "Nenhum cliente ainda. Eles são cadastrados ao registrar uma OS, ou pelo +."}</div>`;
   };
-  $app.innerHTML = topo(`Clientes (${clientes.length})`) + `
+  $app.innerHTML = topo(`Clientes (${clientes.length})`, "#/mais") + `
     <input class="busca" id="busca" type="search" placeholder="Buscar por nome ou telefone">
     <div class="lista" id="lista"></div>
     <button class="fab" onclick="location.hash='#/clientes/novo'" aria-label="Novo cliente">+</button>` + nav("clientes");
@@ -871,12 +904,13 @@ function telaAjustes() {
   editando = true;
   let servs = limpo(cfg.servicos || []);
   const campo = (id, rot, tipo = "text", extra = "") => `<div><label for="${id}">${rot}</label><input id="${id}" ${tipo === "num" ? 'inputmode="decimal"' : `type="${tipo}"`} value="${esc(tipo === "num" ? valIn(cfg[id]) : cfg[id] ?? "")}" ${extra}></div>`;
-  $app.innerHTML = topo("Ajustes") + `
+  $app.innerHTML = topo("Ajustes", "#/mais") + `
     <div class="card"><h3>Empresa</h3><div class="grade2">
       ${campo("nome", "Nome")}${campo("fone", "WhatsApp")}${campo("cidade", "Cidade")}${campo("documento", "CPF/CNPJ (sai nos PDFs)")}</div>
       ${campo("endereco", "Endereço (sai nos PDFs, opcional)")}</div>
     <div class="card"><h3>Preços</h3><div class="grade2">
       ${campo("horaTecnica", "Hora técnica (R$)", "num")}${campo("margem", "Margem sobre peças (%)", "num")}
+      ${campo("margemPC", "Margem dos PCs montados (%)", "num")}
       ${campo("diagnostico", "Diagnóstico (R$)", "num")}${campo("garantiaDias", "Garantia padrão (dias)", "num")}
       ${campo("domItajai", "Domicílio – Itajaí (R$)", "num")}${campo("domRegiao", "Domicílio – região (R$)", "num")}
       ${campo("validadeOrc", "Validade do orçamento (dias)", "num")}</div></div>
@@ -920,7 +954,7 @@ function telaAjustes() {
   $("#salvar").onclick = async () => {
     const novo = { ...cfg };
     ["nome", "fone", "cidade", "documento", "endereco"].forEach(k => novo[k] = $("#" + k).value.trim());
-    ["horaTecnica", "margem", "diagnostico", "garantiaDias", "domItajai", "domRegiao", "validadeOrc"].forEach(k => novo[k] = numIn($("#" + k).value));
+    ["horaTecnica", "margem", "margemPC", "diagnostico", "garantiaDias", "domItajai", "domRegiao", "validadeOrc"].forEach(k => novo[k] = numIn($("#" + k).value));
     novo.condicoesEntrada = $("#condicoesEntrada").value; novo.termoGarantia = $("#termoGarantia").value;
     novo.servicos = servs.filter(s => s.nome.trim()).map(s => ({ nome: s.nome.trim(), mao: +s.mao || 0, custo: +s.custo || 0, garantia: +s.garantia || +novo.garantiaDias }));
     try { await setDoc(base, { cfg: limpo(novo) }, { merge: true }); cfg = novo; toast("Ajustes salvos"); }
@@ -929,7 +963,7 @@ function telaAjustes() {
   $("#sair").onclick = async () => { parar.forEach(f => f()); parar = []; await signOut(auth); };
   $("#instalar").onclick = async () => { if (!pedidoInstalar) return; pedidoInstalar.prompt(); await pedidoInstalar.userChoice.catch(() => {}); pedidoInstalar = null; $("#instalar").hidden = true; };
   $("#backup").onclick = () => {
-    const blob = new Blob([JSON.stringify({ versao: VERSAO, geradoEm: new Date().toISOString(), cfg, clientes, os: oss }, null, 1)], { type: "application/json" });
+    const blob = new Blob([JSON.stringify({ versao: VERSAO, geradoEm: new Date().toISOString(), cfg, clientes, os: oss, ...gestao.D }, null, 1)], { type: "application/json" });
     const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `fc-tech-backup-${hoje()}.json`; a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   };

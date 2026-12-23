@@ -129,3 +129,8 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--azul); outl
 .login::before { content: ""; position: fixed; inset: 0; z-index: -1; background: var(--fundo) url("imagens/fundo-celular.jpg") center / cover no-repeat; }
 @media (min-aspect-ratio: 1/1) { .login::before { background-image: url("imagens/fundo-pc.jpg"); } }
 .login .logo-img { display: block; width: min(300px, 78vw); height: auto; margin: 0 auto 14px; }
+
+/* vendas, compras e estoque */
+.mes { margin-bottom: 12px; }
+.mes b::first-letter { text-transform: uppercase; }
+#previa .tab { margin-bottom: 0; }

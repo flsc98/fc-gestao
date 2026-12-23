@@ -66,8 +66,8 @@ export function criarGestao(k) {
     return v;
   }
   const nPresas = em => soma(em, x => x.qtd);
-  const livres = n => `${Math.max(0, n)} ${n > 1 ? "livres" : "livre"}`;
-  const linhaPresa = (em, saldo) => em.length ? `<div class="l2 no-pc">🔒 ${nPresas(em)} ${nPresas(em) > 1 ? "vinculadas" : "vinculada"} · ${livres(saldo)}</div>${em.map(x => `<div class="l2">${x.qtd} em: ${esc(x.dono.nome)}</div>`).join("")}` : "";
+  const disponiveis = n => `${Math.max(0, n)} ${n > 1 ? "disponíveis" : "disponível"}`;
+  const linhaPresa = (em, saldo) => em.length ? `<div class="l2 no-pc">🔒 ${nPresas(em)} ${nPresas(em) > 1 ? "vinculadas" : "vinculada"} · ${disponiveis(saldo)}</div>${em.map(x => `<div class="l2">${x.qtd} em: ${esc(x.dono.nome)}</div>`).join("")}` : "";
   // tira a peça do saldo e soma o custo dela no produto que a recebeu
   function opsVincular(peca, dono, qtd, data) {
     const id = novoId("movs"), e = est(dono.id), custo = est(peca.id).medio * qtd, o = { data, origem: "vinculo", origemId: dono.id, par: id };
@@ -187,8 +187,8 @@ export function criarGestao(k) {
       const des = () => {
         const t = semAcento(inp.value.trim()).split(/\s+/).filter(Boolean);
         const l = D.produtos.filter(p => p.id !== fora && so(p) && t.every(x => semAcento(p.nome).includes(x))).map(p => [p, est(p.id), vinc.get(p.id) || []])
-          .filter(([, e, v]) => !comSaldo || e.saldo > 0 || v.length).sort((a, b) => (b[1].saldo > 0) - (a[1].saldo > 0)).slice(0, 80); // livres primeiro
-        lp.innerHTML = l.map(([p, e, v]) => `<button type="button" class="item ${comSaldo && e.saldo <= 0 ? "presa" : ""}" data-p="${p.id}" ${comSaldo && e.saldo <= 0 ? "disabled" : ""} style="text-align:left;font:inherit"><div class="meio"><div class="l1">${esc(p.nome)}</div><div class="l2">${esc(p.condicao || "")} · custo ${reais(e.medio)}</div>${linhaPresa(v, e.saldo)}</div><b>${comSaldo && e.saldo <= 0 ? "0 livre" : `${e.saldo} ${v.length ? (e.saldo > 1 ? "livres" : "livre") : "un."}`}</b></button>`).join("")
+          .filter(([, e, v]) => !comSaldo || e.saldo > 0 || v.length).sort((a, b) => (b[1].saldo > 0) - (a[1].saldo > 0)).slice(0, 80); // disponíveis primeiro
+        lp.innerHTML = l.map(([p, e, v]) => `<button type="button" class="item ${comSaldo && e.saldo <= 0 ? "presa" : ""}" data-p="${p.id}" ${comSaldo && e.saldo <= 0 ? "disabled" : ""} style="text-align:left;font:inherit"><div class="meio"><div class="l1">${esc(p.nome)}</div><div class="l2">${esc(p.condicao || "")} · custo ${reais(e.medio)}</div>${linhaPresa(v, e.saldo)}</div><b>${comSaldo && e.saldo <= 0 ? disponiveis(0) : v.length ? disponiveis(e.saldo) : `${e.saldo} un.`}</b></button>`).join("")
           + (novo && inp.value.trim() ? `<button type="button" class="btn" id="np">+ Cadastrar "${esc(inp.value.trim())}"</button>` : "")
           || `<p class="mut">${novo ? "Digite o nome para buscar ou cadastrar." : "Nada com saldo encontrado. Se ainda não está no estoque, cadastre primeiro pelo + do Estoque."}</p>`;
       };
@@ -200,33 +200,97 @@ export function criarGestao(k) {
       };
     });
   }
-  // lista editável de peças dentro de um formulário. entrada = compra (aceita peça nova e pede o valor pago)
-  function editorPecas(caixa, itens, { entrada = false, proprio = {}, so, titulo } = {}, mudou = () => {}) {
+  // lista editável de peças que saem do estoque, dentro de um formulário
+  function editorPecas(caixa, itens, { proprio = {}, so, titulo } = {}, mudou = () => {}) {
     const desenhar = () => {
       caixa.innerHTML = itens.map((i, n) => {
         const livre = i.produtoId ? est(i.produtoId).saldo + (proprio[i.produtoId] || 0) : 0;
-        const falta = !entrada && soma(itens.filter(x => x.produtoId === i.produtoId), x => x.qtd) > livre;
+        const falta = soma(itens.filter(x => x.produtoId === i.produtoId), x => x.qtd) > livre;
         return `<div style="border-bottom:1px solid var(--linha);padding:8px 0">
           <div class="entre"><b>${esc(i.nome)}</b><button type="button" class="btn peq perigo" data-rem="${n}" aria-label="Remover">✕</button></div>
           <div class="grade2" style="grid-template-columns:1fr 1fr;margin-top:4px">
             <div><label style="margin-top:0">Quantidade</label>${campoQtd(`data-n="${n}" data-c="qtd"`, valIn(i.qtd))}</div>
-            <div><label style="margin-top:0">${entrada ? "Valor pago por unidade" : "Custo por unidade"}</label><input data-n="${n}" data-c="custoUn" inputmode="decimal" value="${valIn(i.custoUn)}"></div>
-            ${entrada && !i.produtoId ? `<div><label style="margin-top:0">Condição</label><select data-n="${n}" data-c="condicao">${["Novo", "Usado"].map(c => `<option ${i.condicao === c ? "selected" : ""}>${c}</option>`).join("")}</select></div>
-              <div><label style="margin-top:0">Categoria</label><select data-n="${n}" data-c="categoria">${opcoesCat(i.categoria || adivinhar(i.nome))}</select></div>` : ""}</div>
+            <div><label style="margin-top:0">Custo por unidade</label><input data-n="${n}" data-c="custoUn" inputmode="decimal" value="${valIn(i.custoUn)}"></div></div>
           ${falta ? `<div class="peq" style="color:#fca5a5;margin-top:4px">Só tem ${livre} no estoque. Dá para salvar, mas o saldo fica negativo.</div>` : ""}</div>`;
       }).join("");
       mudou();
     };
-    caixa.addEventListener("input", e => { const { n, c } = e.target.dataset; if (!c) return; itens[n][c] = c === "condicao" || c === "categoria" ? e.target.value : numIn(e.target.value); mudou(); });
+    caixa.addEventListener("input", e => { const { n, c } = e.target.dataset; if (!c) return; itens[n][c] = numIn(e.target.value); mudou(); });
     caixa.addEventListener("change", e => { if (e.target.dataset.c === "qtd") desenhar(); });
     caixa.addEventListener("click", e => { const b = e.target.closest("[data-rem]"); if (b) { itens.splice(+b.dataset.rem, 1); desenhar(); } });
     desenhar();
     return {
       adicionar: () => escolherPeca((p, e) => {
         const ja = p.id && itens.find(i => i.produtoId === p.id);
-        if (ja) ja.qtd++; else itens.push({ produtoId: p.id, nome: p.nome, condicao: p.condicao || "Novo", qtd: 1, custoUn: cent(e.medio) });
+        if (ja) ja.qtd++; else itens.push({ produtoId: p.id, nome: p.nome, qtd: 1, custoUn: cent(e.medio) });
         desenhar();
-      }, { novo: entrada, comSaldo: !entrada, so, titulo })
+      }, { so, titulo })
+    };
+  }
+  /* peças que entram por uma compra. valor unitário = valor total ÷ quantidade da compra.
+     Uma peça segue esse valor até a pessoa digitar o total dela (manual); o resto da compra se divide entre as outras. */
+  function editorEntrada(caixa, itens, { inpQtd, inpTotal, unit }, qtdDefinida) {
+    const qtdCompra = () => Math.max(0, numIn(inpQtd.value)), el = (n, c) => caixa.querySelector(`[data-n="${n}"][data-c="${c}"]`);
+    const por = i => i.qtd > 0 ? `${reais(i.custoUn)} cada` : "";
+    function calcular() {
+      const total = numIn(inpTotal.value), Q = qtdCompra(), fixas = itens.filter(i => i.manual);
+      const base = Q - soma(fixas, i => i.qtd), un = base > 0 ? Math.max(0, total - soma(fixas, i => i.tot)) / base : 0;
+      itens.forEach((i, n) => {
+        if (i.manual) i.custoUn = i.qtd > 0 ? i.tot / i.qtd : 0;
+        else { i.custoUn = un; i.tot = un * i.qtd; const x = el(n, "tot"); if (x) x.value = valIn(i.tot); }
+        const u = caixa.querySelector(`[data-un="${n}"]`); if (u) u.textContent = por(i);
+      });
+      unit.textContent = Q > 0 && total > 0 ? `Valor unitário: ${reais(total / Q)}` : "";
+      const pecas = soma(itens, i => i.tot), av = caixa.querySelector("#avEnt");
+      if (av) av.textContent = total > 0 && (pecas > total + 0.05 || (soma(itens, i => i.qtd) >= Q && total - pecas > 0.05)) ? `As peças somam ${reais(pecas)}, mas a compra foi de ${reais(total)}.` : "";
+      const b = caixa.querySelector("#igual"); if (b) b.hidden = !fixas.length;
+    }
+    function acertarQtd() { // a quantidade da compra acompanha as peças, e nunca fica menor que a soma delas
+      const s = soma(itens, i => i.qtd);
+      if (s > qtdCompra() || (itens.length && !qtdDefinida)) inpQtd.value = valIn(s);
+    }
+    function desenhar() {
+      caixa.innerHTML = itens.map((i, n) => `<div style="border-bottom:1px solid var(--linha);padding:8px 0">
+        <div class="entre"><b>${esc(i.nome)}</b><button type="button" class="btn peq perigo" data-rem="${n}" aria-label="Remover">✕</button></div>
+        <div class="grade2" style="grid-template-columns:1fr 1fr;margin-top:4px">
+          <div><label style="margin-top:0">Quantidade</label>${campoQtd(`data-n="${n}" data-c="qtd"`, valIn(i.qtd))}</div>
+          <div><label style="margin-top:0">Valor total desta peça</label><input data-n="${n}" data-c="tot" inputmode="decimal" value="${valIn(i.tot)}"></div>
+          ${i.produtoId ? "" : `<div><label style="margin-top:0">Condição</label><select data-n="${n}" data-c="condicao">${["Novo", "Usado"].map(c => `<option ${i.condicao === c ? "selected" : ""}>${c}</option>`).join("")}</select></div>
+          <div><label style="margin-top:0">Categoria</label><select data-n="${n}" data-c="categoria">${opcoesCat(i.categoria || adivinhar(i.nome))}</select></div>`}</div>
+        <div class="peq mut" data-un="${n}" style="margin-top:4px"></div></div>`).join("")
+        + `<div class="peq" id="avEnt" style="color:#fca5a5;margin-top:6px"></div><button type="button" class="btn peq" id="igual" hidden style="margin-top:6px">Dividir por igual</button>`;
+      calcular();
+    }
+    caixa.addEventListener("input", e => {
+      const { n, c } = e.target.dataset, i = itens[n]; if (!c) return;
+      if (c === "condicao" || c === "categoria") { i[c] = e.target.value; return; }
+      i[c] = numIn(e.target.value); if (c === "tot") i.manual = true; else { i.qtdManual = true; acertarQtd(); }
+      calcular();
+    });
+    caixa.addEventListener("click", e => {
+      const b = e.target.closest("[data-rem]");
+      if (b) { itens.splice(+b.dataset.rem, 1); acertarQtd(); desenhar(); }
+      else if (e.target.closest("#igual")) { itens.forEach(i => { i.manual = false; }); desenhar(); }
+    });
+    inpQtd.addEventListener("input", () => {
+      qtdDefinida = true;
+      if (itens.length === 1 && !itens[0].qtdManual) { itens[0].qtd = qtdCompra(); el(0, "qtd").value = inpQtd.value; }
+      calcular();
+    });
+    inpQtd.addEventListener("change", () => { if (qtdCompra() <= 0) inpQtd.value = "1"; if (itens.length === 1 && !itens[0].qtdManual) { itens[0].qtd = qtdCompra(); el(0, "qtd").value = inpQtd.value; } acertarQtd(); calcular(); });
+    inpTotal.addEventListener("input", calcular);
+    // compra já gravada: mantém o custo que cada peça tinha
+    const un0 = qtdCompra() > 0 ? numIn(inpTotal.value) / qtdCompra() : 0;
+    itens.forEach(i => { i.tot = i.qtd * i.custoUn; i.manual = Math.abs(i.custoUn - un0) > 0.006; i.qtdManual = i.qtd !== qtdCompra(); });
+    desenhar();
+    return {
+      fechar: () => { acertarQtd(); calcular(); return qtdCompra() || 1; },
+      adicionar: () => escolherPeca(p => {
+        const ja = p.id && itens.find(i => i.produtoId === p.id);
+        if (ja) { ja.qtd++; ja.qtdManual = true; }
+        else itens.push({ produtoId: p.id, nome: p.nome, condicao: p.condicao || "Novo", qtd: itens.length ? 1 : qtdCompra() || 1, custoUn: 0, tot: 0 });
+        acertarQtd(); desenhar();
+      }, { novo: true, comSaldo: false })
     };
   }
   const custoPecas = itens => cent(soma(itens, i => i.qtd * i.custoUn));
@@ -329,7 +393,7 @@ export function criarGestao(k) {
   }
 
   /* ================= compras ================= */
-  const itemCompra = c => `<a class="item" href="#/compras/${c.id}"><div class="meio"><div class="l1">${esc(c.desc)}</div><div class="l2">${c.recorrente ? "🔁 " : ""}${dataBR(c.data)} · ${esc([categoriaCompra(c), referenciaCompra(c)].filter(Boolean).join(" · "))}</div></div><b>${reais(c.valor)}</b></a>`;
+  const itemCompra = c => `<a class="item" href="#/compras/${c.id}"><div class="meio"><div class="l1">${esc(c.desc)}</div><div class="l2">${c.recorrente ? "🔁 " : ""}${dataBR(c.data)} · ${esc([categoriaCompra(c), referenciaCompra(c)].filter(Boolean).join(" · "))}</div></div><div style="text-align:right"><b>${reais(c.valor)}</b>${c.qtd > 1 ? `<div class="peq mut">${c.qtd} × ${reais(c.valor / c.qtd)}</div>` : ""}</div></a>`;
   const proximaData = (iso, cada) => cada === "ano" ? somaMeses(iso, 12) : cada === "semana" ? isoDe(new Date(parseIso(iso).getTime() + 7.5 * 864e5)) : somaMeses(iso, 1);
   // a compra mais recente de uma série guarda a próxima data; ao registrar a seguinte, a série passa para ela
   const recorrentes = () => D.compras.filter(c => c.recorrente?.proxima).sort((a, b) => a.recorrente.proxima.localeCompare(b.recorrente.proxima));
@@ -362,11 +426,13 @@ export function criarGestao(k) {
     const serie = !c && porId("compras", rota().q.get("rec")); // registrando a próxima de uma compra recorrente
     const o = c || (serie ? { ...serie, data: hoje() } : { data: hoje(), categoria: "Estoque", valor: 0 }), itens = limpo(o.itens || []).filter(i => c || porId("produtos", i.produtoId));
     const refs = [...new Set(D.compras.slice().sort((a, b) => b.data.localeCompare(a.data)).map(referenciaCompra).filter(Boolean))].slice(0, 40), cat = categoriaCompra(o), rec = o.recorrente;
+    const qtd0 = o.qtd || Math.max(1, soma(itens, i => i.qtd)); // compra antiga não tem quantidade gravada
     $app.innerHTML = topo(c ? "Compra" : "Nova compra", `#/compras?m=${o.data.slice(0, 7)}`) + `<form id="f" autocomplete="off">
-      <div class="card"><label for="desc" style="margin-top:0">O que foi comprado</label><input id="desc" required value="${esc(o.desc || "")}" placeholder="Ex.: 2x SSD 256GB, tela Redmi A3…">
+      <div class="card"><label for="desc" style="margin-top:0">O que foi comprado</label><input id="desc" required value="${esc(o.desc || "")}" placeholder="Ex.: SSD 256GB, tela Redmi A3…">
         <div class="grade2"><div><label for="cat">Categoria</label><select id="cat">${CATS_COMPRA.map(x => `<option ${x === cat ? "selected" : ""}>${x}</option>`).join("")}</select></div>
           <div><label for="data">Data</label><input id="data" type="date" required value="${esc(o.data)}"></div>
-          <div><label for="valor">Valor total pago (com frete)</label><input id="valor" inputmode="decimal" required value="${c || serie ? valIn(o.valor) : ""}"></div>
+          <div><label for="cqtd">Quantidade</label>${campoQtd(`id="cqtd"`, valIn(qtd0))}</div>
+          <div><label for="valor">Valor total da compra (com frete)</label><input id="valor" inputmode="decimal" required value="${c || serie ? valIn(o.valor) : ""}"><div class="peq" id="unit" style="margin-top:4px;font-weight:600"></div></div>
           <div><label for="grupo">Aparelho ou conserto (opcional)</label><input id="grupo" list="dlg" value="${esc(referenciaCompra(o))}" placeholder="Ex.: iPhone 13, tela da Ana"><datalist id="dlg">${refs.map(g => `<option value="${esc(g)}">`).join("")}</datalist></div></div>
         <p class="peq mut" id="catDica"></p>
         <label for="obs">Observação</label><input id="obs" value="${esc(o.obs || "")}" placeholder="Ex.: Crédito Nubank">
@@ -376,8 +442,7 @@ export function criarGestao(k) {
           <p class="peq mut">O app lembra no Início uma semana antes. Nada é lançado sozinho: você toca em Registrar e confere o valor.</p></div></div>
       <div class="card" id="boxEst"><h3>Entrada no estoque</h3><div id="pecas"></div>
         <button type="button" class="btn" id="addPeca" style="margin-top:8px">+ Peça</button>
-        <button type="button" class="btn peq" id="dividir" hidden>Dividir o valor pago entre as peças</button>
-        <p class="peq mut">Só para peças que vão para o estoque. Peça comprada para um conserto específico não precisa.</p></div>
+        <p class="peq mut">O custo de cada unidade é o valor total dividido pela quantidade. Se as peças tiveram preços diferentes, digite o total de cada uma. Só para peças que vão para o estoque. Peça comprada para um conserto específico não precisa.</p></div>
       <button class="btn pri bloco" type="submit">${c ? "Salvar alterações" : "Registrar compra"}</button></form>
       ${c ? `<button class="btn perigo" id="excluir" style="margin-top:14px">Excluir compra</button>` : ""}`;
     const DICAS = { Estoque: "Peças e aparelhos para montar ou revender.", Ferramenta: "Ferramentas e materiais usados na assistência.", Reparo: "Produtos usados nos consertos.", Marketing: "Anúncios, placas, cartões e divulgação.", Outros: "O que não se encaixa nas outras." };
@@ -386,23 +451,18 @@ export function criarGestao(k) {
     $("#rec").onchange = e => { $("#recBox").hidden = !e.target.checked; };
     if (!serie) $("#cada").onchange = $("#data").onchange = () => { if ($("#data").value) $("#prox").value = proximaData($("#data").value, $("#cada").value); };
     else $("#cada").onchange = () => { $("#prox").value = proximaData(serie.recorrente?.proxima || hoje(), $("#cada").value); };
-    const ed = editorPecas($("#pecas"), itens, { entrada: true }, () => { $("#dividir").hidden = !itens.length; });
+    const ed = editorEntrada($("#pecas"), itens, { inpQtd: $("#cqtd"), inpTotal: $("#valor"), unit: $("#unit") }, !!(c || serie));
     $("#addPeca").onclick = ed.adicionar;
-    $("#dividir").onclick = () => {
-      const total = numIn($("#valor").value), atual = custoPecas(itens), n = soma(itens, i => i.qtd);
-      if (!total || !n) return toast("Coloque o valor total e as quantidades");
-      itens.forEach((i, x) => { i.custoUn = atual > 0 ? i.custoUn * total / atual : total / n; const el = $(`[data-n="${x}"][data-c="custoUn"]`); if (el) el.value = valIn(i.custoUn); });
-    };
     $("#f").onsubmit = async ev => {
       ev.preventDefault(); const btn = ev.submitter; if (btn) btn.disabled = true;
       try {
-        const cid = c?.id || novoId("compras"), ops = [], usados = itens.filter(i => i.qtd > 0);
+        const qtd = ed.fechar(), cid = c?.id || novoId("compras"), ops = [], usados = itens.filter(i => i.qtd > 0);
         for (const i of usados) if (!i.produtoId) {
           const igual = usados.find(x => x !== i && x.produtoId && chaveProduto(x.nome) === chaveProduto(i.nome));
           if (igual) { i.produtoId = igual.produtoId; continue; }
           i.produtoId = novoId("produtos"); ops.push({ t: "set", c: "produtos", id: i.produtoId, d: { nome: i.nome, condicao: i.condicao, categoria: i.categoria || adivinhar(i.nome), criado: Date.now() } });
         }
-        const d = { data: $("#data").value, categoria: $("#cat").value, recorrente: $("#rec").checked ? { cada: $("#cada").value, proxima: $("#prox").value || proximaData($("#data").value, $("#cada").value) } : null, grupo: $("#grupo").value.trim(), desc: $("#desc").value.trim(), valor: cent(numIn($("#valor").value)), obs: $("#obs").value.trim(), itens: usados.map(({ produtoId, nome, qtd, custoUn }) => ({ produtoId, nome, qtd, custoUn })) };
+        const d = { data: $("#data").value, categoria: $("#cat").value, recorrente: $("#rec").checked ? { cada: $("#cada").value, proxima: $("#prox").value || proximaData($("#data").value, $("#cada").value) } : null, grupo: $("#grupo").value.trim(), desc: $("#desc").value.trim(), qtd, valor: cent(numIn($("#valor").value)), obs: $("#obs").value.trim(), itens: usados.map(({ produtoId, nome, qtd, custoUn }) => ({ produtoId, nome, qtd, custoUn })) };
         if (c) ops.push({ t: "upd", c: "compras", id: cid, d }, ...apagarMovs("compra", cid).filter(m => !usados.some((_, n) => m.id === `compra_${cid}_${n}`)));
         else ops.push({ t: "set", c: "compras", id: cid, d: { ...d, criado: Date.now() } });
         if (serie?.recorrente) ops.push({ t: "upd", c: "compras", id: serie.id, d: { recorrente: null } });
@@ -493,7 +553,7 @@ export function criarGestao(k) {
     const em = vinculos().get(id) || [], pecas = pecasDentro(p);
     const podeDesmontar = p.montagem && e.saldo > 0 && !movs.some(m => m.tipo === "saida");
     $app.innerHTML = topo(esc(p.nome), "#/estoque") + `<div class="card"><h2>${esc(p.nome)}</h2>
-      <div class="grade2"><div class="dado"><div class="r">Em estoque</div><span class="total">${em.length ? livres(e.saldo) : `${e.saldo} un.`}</span>${em.length ? `<div class="peq no-pc">🔒 ${nPresas(em)} ${nPresas(em) > 1 ? "vinculadas" : "vinculada"}</div>` : ""}${sep ? `<div class="peq mut">${sep} separada(s) para OS aprovada</div>` : ""}</div>
+      <div class="grade2"><div class="dado"><div class="r">Em estoque</div><span class="total">${em.length ? disponiveis(e.saldo) : `${e.saldo} un.`}</span>${em.length ? `<div class="peq no-pc">🔒 ${nPresas(em)} ${nPresas(em) > 1 ? "vinculadas" : "vinculada"}</div>` : ""}${sep ? `<div class="peq mut">${sep} separada(s) para OS aprovada</div>` : ""}</div>
         <div class="dado"><div class="r">Custo médio · valor total</div><b>${reais(e.medio)}</b> · ${reais(e.total)}</div>
         <div class="dado"><div class="r">Categoria · condição</div>${esc(categoriaDe(p))} · ${esc(p.condicao || "-")}</div><div class="dado"><div class="r">Entraram / saíram</div>${e.ent} / ${e.sai}</div></div>
       ${em.length ? `<div class="dado"><div class="r">🔒 Vinculada: está dentro de</div>${em.map(x => `🔗 ${x.qtd} un. em <a href="#/estoque/${x.dono.id}">${esc(x.dono.nome)}</a>`).join("<br>")}</div>` : ""}
@@ -542,7 +602,7 @@ export function criarGestao(k) {
       return { nome, so, itens: [], tem: D.produtos.filter(p => so(p) && est(p.id).saldo > 0).length, presas: D.produtos.filter(p => so(p) && vinc.has(p.id)).length };
     });
     const todos = () => partes.flatMap(p => p.itens);
-    $app.innerHTML = topo("Montar PC", "#/estoque") + `<div class="card"><h3>Peças</h3>${partes.map((p, i) => `<div class="parte"><div class="entre"><div><b>${p.nome}</b><div class="peq mut">${p.tem ? `${p.tem} ${p.tem > 1 ? "opções" : "opção"} no estoque` : p.presas ? "nada livre" : "nada no estoque"}${p.presas ? ` · 🔒 ${p.presas} em uso` : ""}</div></div>
+    $app.innerHTML = topo("Montar PC", "#/estoque") + `<div class="card"><h3>Peças</h3>${partes.map((p, i) => `<div class="parte"><div class="entre"><div><b>${p.nome}</b><div class="peq mut">${p.tem ? `${p.tem} ${p.tem > 1 ? "opções" : "opção"} no estoque` : p.presas ? "nenhuma disponível" : "nada no estoque"}${p.presas ? ` · 🔒 ${p.presas} em uso` : ""}</div></div>
         <button class="btn peq" data-parte="${i}" aria-label="Adicionar ${p.nome}" ${p.tem || p.presas ? "" : "disabled"}>+ Adicionar</button></div><div data-itens="${i}"></div></div>`).join("")}
         <p class="peq mut">Dá para colocar mais de uma peça no mesmo campo. Se uma peça estiver no campo errado, troque a categoria dela em Estoque → Editar.</p></div>
       <div class="card"><div class="grade2"><div><label for="margem">Margem (%)</label><input id="margem" inputmode="decimal" value="${valIn(cfg().margemPC)}"></div>

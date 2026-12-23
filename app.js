@@ -9,9 +9,9 @@ import {
   getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult, onAuthStateChanged, signOut
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import { firebaseConfig, EMPRESA, DONOS } from "./firebase-config.js?v=1.0";
-import { criarGestao } from "./gestao.js?v=2.0";
+import { criarGestao } from "./gestao.js?v=2.1";
 
-const VERSAO = "2.0";
+const VERSAO = "2.1";
 const LOGO = `<img class="logo-img" src="imagens/logo.png" width="1152" height="266" alt="FC TECH">`;
 const LOGO_TOPO = `<img class="logo-topo" src="imagens/logo-topo.png" width="578" height="96" alt="FC TECH">`;
 const VAZIO_IMG = `<img class="vazio-img" src="imagens/lista-vazia.png" width="606" height="391" alt="">`;
@@ -141,7 +141,7 @@ if (configurado) {
 // vendas, compras, lucro, estoque, contas a receber e importação (gestao.js)
 const gestao = configurado ? criarGestao({
   $app, topo, nav, esc, reais, numIn, valIn, dataBR, hoje, parseIso, isoDe, semAcento, soDig, fmtFone, limpo, toast, falha: e => falha(e), modal, fecharModal: () => fecharModal(),
-  ir: h => ir(h), trocarPara: h => trocarPara(h), rota, linkWa, primeiroNome, numOS, aparelho, calc, VAZIO_IMG, PAGAMENTOS, base, db, fb: { collection, doc, writeBatch },
+  ir: h => ir(h), trocarPara: h => trocarPara(h), rota, dobra, listaLonga, linkWa, primeiroNome, numOS, aparelho, calc, VAZIO_IMG, PAGAMENTOS, base, db, fb: { collection, doc, writeBatch },
   cliPorId: id => cliPorId(id), cfg: () => cfg, oss: () => oss, clientes: () => clientes, editando: v => { editando = v; }
 }) : null;
 
@@ -166,6 +166,46 @@ function modal(html, ligar) {
 }
 const fecharModal = () => document.querySelector(".fundo-modal")?.remove();
 const falha = e => { console.error(e); toast("Erro: " + (e?.code || e?.message || e)); };
+
+/* ================= expandir e encolher ================= */
+// bloco que abre e fecha ao tocar; o app lembra o que estava aberto quando a tela é redesenhada
+const dobras = new Map();
+function dobra(chave, titulo, direita, conteudo, aberto = false) {
+  return `<details class="card dobra" data-dobra="${esc(chave)}" ${dobras.get(chave) ?? aberto ? "open" : ""}><summary><span class="dt">${titulo}</span><span class="dd">${direita}</span></summary><div class="dobra-dentro">${conteudo}</div></details>`;
+}
+document.addEventListener("toggle", e => { const c = e.target.dataset?.dobra; if (c) dobras.set(c, e.target.open); }, true);
+// mostra os primeiros itens e um botão para abrir o resto
+function listaLonga(itens, n) {
+  if (itens.length <= n + 2) return itens.join("");
+  return itens.slice(0, n).join("") + `<div class="resto" hidden>${itens.slice(n).join("")}</div><button type="button" class="btn peq" data-resto="${itens.length - n}">Mostrar mais ${itens.length - n}</button>`;
+}
+// nome ou texto cortado ganha uma setinha para expandir e encolher
+function marcarLongos() {
+  for (const el of document.querySelectorAll(".item .l1:not([data-m]), .item .l2:not([data-m]), .longo:not([data-m]), .topo .tit:not([data-m])")) {
+    if (!el.clientWidth) continue; // ainda escondido num bloco fechado: mede quando abrir
+    el.dataset.m = "1";
+    if (el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 2) continue;
+    const dono = el.closest(".item") || el;
+    if (dono !== el && dono.querySelector(":scope > .exp")) continue;
+    const b = document.createElement("span"); b.className = "exp"; b.setAttribute("role", "button"); b.setAttribute("aria-label", "Expandir ou encolher"); b.textContent = "▾";
+    if (dono === el) el.after(b); else dono.appendChild(b);
+  }
+}
+let medindo = 0;
+const medir = () => { cancelAnimationFrame(medindo); medindo = requestAnimationFrame(marcarLongos); };
+new MutationObserver(medir).observe(document.body, { childList: true, subtree: true });
+document.addEventListener("toggle", medir, true);
+document.addEventListener("click", e => {
+  const b = e.target.closest(".exp"), r = e.target.closest("[data-resto]");
+  if (b) { // não abre o item, só mostra o texto inteiro
+    e.preventDefault(); e.stopPropagation();
+    const alvo = b.closest(".item") || b.previousElementSibling, on = alvo.classList.toggle("inteiro");
+    b.textContent = on ? "▴" : "▾";
+  } else if (r) {
+    const resto = r.previousElementSibling; resto.hidden = !resto.hidden;
+    r.textContent = resto.hidden ? `Mostrar mais ${r.dataset.resto}` : "Mostrar menos"; medir();
+  }
+}, true);
 
 /* ================= cálculos da OS ================= */
 function calc(os) {
@@ -235,7 +275,7 @@ function topo(titulo, voltar) {
 }
 function nav(ativo) {
   if (ativo === "clientes" || ativo === "ajustes") ativo = "mais";
-  const it = [["inicio", "🏠", "Início"], ["os", "🛠️", "Ordens"], ["vendas", "💵", "Vendas"], ["estoque", "📦", "Estoque"], ["mais", "☰", "Mais"]];
+  const it = [["inicio", "🏠", "Início"], ["os", "🛠️", "Ordens"], ["estoque", "📦", "Estoque"], ["mais", "☰", "Mais"]];
   return `<nav class="nav">${it.map(([r, i, t]) => `<a href="#/${r}" class="${ativo === r ? "ativo" : ""}"><span>${i}</span>${t}</a>`).join("")}</nav>`;
 }
 document.addEventListener("click", e => {
@@ -344,7 +384,7 @@ function telaInicio() {
       <div style="text-align:right"><div class="mut peq">Lucro (serviço − peças)</div><b>${reais(lucroMes)}</b></div></div>
       <div class="mut peq" style="margin-top:6px">${garantias} aparelho(s) em garantia</div></div>
     <h3>Em andamento (${lista.length})</h3>
-    <div class="lista">${lista.map(itemOS).join("") || `<div class="vazio">${VAZIO_IMG}Nenhuma OS aberta. Toque em <b>+</b> para registrar um aparelho.</div>`}</div>
+    <div class="lista">${listaLonga(lista.map(itemOS), 10) || `<div class="vazio">${VAZIO_IMG}Nenhuma OS aberta. Toque em <b>+</b> para registrar um aparelho.</div>`}</div>
     <button class="fab" onclick="location.hash='#/os/nova'" aria-label="Nova OS">+</button>` + nav("inicio");
 }
 
@@ -356,7 +396,7 @@ function telaListaOS(q) {
     let l = oss.filter(o => filtro === "todas" ? true : filtro === "abertas" ? o.status !== "entregue" : o.status === filtro);
     if (t) l = l.filter(o => semAcento([o.clienteNome, o.marca, o.modelo, o.tipo, o.defeito, o.serie, numOS(o.num)].join(" ")).includes(t) || (dig && (soDig(o.clienteFone).includes(dig) || String(o.num) === dig)));
     l.sort((a, b) => (b.num || 0) - (a.num || 0));
-    $app.querySelector("#lista").innerHTML = l.map(itemOS).join("") || `<div class="vazio">${VAZIO_IMG}Nenhuma OS encontrada.</div>`;
+    $app.querySelector("#lista").innerHTML = listaLonga(l.map(itemOS), 25) || `<div class="vazio">${VAZIO_IMG}Nenhuma OS encontrada.</div>`;
   };
   const chips = [["abertas", "Abertas"], ...STATUS.map(s => [s.id, s.nome]), ["todas", "Todas"]];
   $app.innerHTML = topo("Ordens de serviço") + `
@@ -518,8 +558,8 @@ function telaOS(id) {
         <div class="dado"><div class="r">Cliente</div><a href="#/clientes/${os.clienteId}" style="color:inherit"><b>${esc(os.clienteNome)}</b></a><div class="peq mut">${esc(fmtFone(fone))}</div></div>
         <div class="dado"><div class="r">Aparelho</div><b>${esc(aparelho(os))}</b>${os.cor ? `<div class="peq mut">${esc(os.cor)}</div>` : ""}${os.serie ? `<div class="peq mut">IMEI/série: ${esc(os.serie)}</div>` : ""}</div>
       </div>
-      <div class="dado"><div class="r">Defeito informado</div>${esc(os.defeito)}</div>
-      ${os.estado ? `<div class="dado"><div class="r">Estado na entrada</div>${esc(os.estado)}</div>` : ""}
+      <div class="dado"><div class="r">Defeito informado</div><div class="longo">${esc(os.defeito)}</div></div>
+      ${os.estado ? `<div class="dado"><div class="r">Estado na entrada</div><div class="longo">${esc(os.estado)}</div></div>` : ""}
       <div class="grade2">
         <div class="dado"><div class="r">Acessórios</div>${esc((os.acessorios || []).join(", ") || "Nenhum")}</div>
         <div class="dado"><div class="r">Atendimento</div>${esc(os.local || "Balcão")} · entrada ${dataBR(os.entrada)}${os.previsao ? `<br>Previsão: ${dataBR(os.previsao)}` : ""}</div>
@@ -529,7 +569,7 @@ function telaOS(id) {
         <div id="senhaBox" hidden>${os.senha ? `<div style="margin:6px 0">PIN/senha: <b>${esc(os.senha)}</b></div>` : ""}${(os.padrao || []).length ? htmlPadrao(os.padrao, true) + `<div class="peq mut">Ordem: ${os.padrao.join("-")}</div>` : ""}</div></div>` : ""}
       ${os.status === "entregue" ? `<div class="dado"><div class="r">Entrega</div>${dataBR(os.entregueEm)} · ${esc(os.pagamento?.forma || "")}${os.pagamento?.pago === false ? ` <span class="tag st-aprovacao">A receber</span>` : ""}
         <br>${os.garantiaAte ? `Garantia até <b>${dataBR(os.garantiaAte)}</b> ${garantiaAtiva ? `<span class="tag st-pronto">Ativa</span>` : `<span class="tag">Vencida</span>`}` : "Sem garantia"}</div>` : ""}
-      ${os.obs ? `<div class="dado"><div class="r">Observações internas</div>${esc(os.obs)}</div>` : ""}
+      ${os.obs ? `<div class="dado"><div class="r">Observações internas</div><div class="longo">${esc(os.obs)}</div></div>` : ""}
       <div class="acoes"><a class="btn wa" href="${linkWa(fone, textoWa("livre", os))}" target="_blank" rel="noopener">WhatsApp</a>
         ${fone ? `<a class="btn" href="tel:+${foneWa(fone)}">Ligar</a>` : ""}
         <a class="btn" href="#/os/${os.id}/editar">Editar</a></div>
@@ -565,9 +605,8 @@ function telaOS(id) {
       ${os.status !== "entregue" ? `<p class="peq mut">O recibo e a garantia ficam completos depois de registrar a entrega.</p>` : ""}
     </div>
 
-    <div class="card"><h3>Histórico</h3><div class="historico">
-      ${(os.historico || []).slice().reverse().map(h => `<div>${dataHora(h.em)} · ${esc(h.txt || stNome(h.st))}</div>`).join("")}
-    </div></div>
+    ${dobra("os-hist", "Histórico", `${(os.historico || []).length}`, `<div class="historico">
+      ${(os.historico || []).slice().reverse().map(h => `<div>${dataHora(h.em)} · ${esc(h.txt || stNome(h.st))}</div>`).join("")}</div>`)}
 
     <button class="btn perigo" id="excluir">Excluir OS</button>` + nav("os");
 
@@ -845,7 +884,7 @@ function telaCliente(id) {
       ${c.documento ? `<div class="dado"><div class="r">CPF/CNPJ</div>${esc(c.documento)}</div>` : ""}
       ${c.email ? `<div class="dado"><div class="r">E-mail</div>${esc(c.email)}</div>` : ""}
       ${c.endereco ? `<div class="dado"><div class="r">Endereço</div>${esc(c.endereco)} <a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(c.endereco)}" target="_blank" rel="noopener">mapa</a></div>` : ""}
-      ${c.obs ? `<div class="dado"><div class="r">Observações</div>${esc(c.obs)}</div>` : ""}
+      ${c.obs ? `<div class="dado"><div class="r">Observações</div><div class="longo">${esc(c.obs)}</div></div>` : ""}
       <div class="dado"><div class="r">Já gastou (OS entregues)</div><b>${reais(gasto)}</b></div>
       <div class="acoes">
         ${c.fone ? `<a class="btn wa" href="${linkWa(c.fone, `Olá, ${primeiroNome(c.nome)}! `)}" target="_blank" rel="noopener">WhatsApp</a><a class="btn" href="tel:+${foneWa(c.fone)}">Ligar</a>` : ""}
@@ -914,14 +953,14 @@ function telaAjustes() {
       ${campo("diagnostico", "Diagnóstico (R$)", "num")}${campo("garantiaDias", "Garantia padrão (dias)", "num")}
       ${campo("domItajai", "Domicílio – Itajaí (R$)", "num")}${campo("domRegiao", "Domicílio – região (R$)", "num")}
       ${campo("validadeOrc", "Validade do orçamento (dias)", "num")}</div></div>
-    <div class="card"><h3>Tabela de serviços</h3>
+    ${dobra("aj-serv", "Tabela de serviços", `${servs.length}`, `
       <p class="peq mut">Preço ao cliente = mão de obra + custo da peça com a margem, arredondado para cima na dezena.</p>
-      <div id="servs"></div><button class="btn" id="addS" style="margin-top:8px">+ Serviço</button></div>
-    <div class="card"><h3>Textos dos PDFs</h3>
+      <div id="servs"></div><button class="btn" id="addS" style="margin-top:8px">+ Serviço</button>`)}
+    ${dobra("aj-textos", "Textos dos PDFs", "", `
       <label for="condicoesEntrada">Condições do comprovante de entrada ({diagnostico} vira o valor do diagnóstico)</label>
       <textarea id="condicoesEntrada" style="min-height:150px">${esc(cfg.condicoesEntrada)}</textarea>
       <label for="termoGarantia">Termo de garantia</label>
-      <textarea id="termoGarantia" style="min-height:200px">${esc(cfg.termoGarantia)}</textarea></div>
+      <textarea id="termoGarantia" style="min-height:200px">${esc(cfg.termoGarantia)}</textarea>`)}
     <button class="btn pri bloco" id="salvar">Salvar ajustes</button>
     <div class="card" style="margin-top:14px"><h3>App</h3>
       <p class="peq">Conectado como <b>${esc(user.email)}</b> · versão ${VERSAO}</p>

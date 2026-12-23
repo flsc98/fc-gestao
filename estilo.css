@@ -134,3 +134,22 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--azul); outl
 .mes { margin-bottom: 12px; }
 .mes b::first-letter { text-transform: uppercase; }
 #previa .tab { margin-bottom: 0; }
+
+/* expandir e encolher */
+.dobra > summary { display: flex; align-items: center; gap: 10px; cursor: pointer; list-style: none; min-height: 32px; }
+.dobra > summary::-webkit-details-marker { display: none; }
+.dobra > summary::after { content: "▾"; color: var(--azul); font-size: 18px; }
+.dobra[open] > summary::after { content: "▴"; }
+.dobra .dt { flex: 1; min-width: 0; font-weight: 700; }
+.dobra .dt::first-letter { text-transform: uppercase; }
+.dobra .dd { color: var(--mut); font-size: 14px; text-align: right; }
+.dobra-dentro { margin-top: 12px; }
+.dobra .item { background: var(--fundo); }
+.resto { display: flex; flex-direction: column; gap: 8px; }
+.resto[hidden] { display: none; }
+.exp { flex: none; display: inline-grid; place-items: center; width: 32px; min-height: 32px; margin: -4px -6px -4px 0; color: var(--azul); font-size: 18px; cursor: pointer; }
+.item.inteiro .l1, .item.inteiro .l2, .topo .tit.inteiro { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+.longo { white-space: pre-line; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; }
+.longo.inteiro { display: block; }
+.no-pc { color: #8fb6ff !important; }
+.cat-busca { margin: 16px 0 8px; }

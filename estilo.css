@@ -1,11 +1,11 @@
-/* FC TECH Gestão — visual escuro da marca (preto, branco e azul #1A6DFF) */
+/* FC TECH Gestão — visual escuro da marca (azul #1A6DFF, preto, branco e azul-marinho #050B18) */
 :root {
   --azul: #1A6DFF;
   --azul2: #0F55D6;
-  --fundo: #07090d;
-  --card: #12161f;
-  --card2: #1a2030;
-  --linha: #263044;
+  --fundo: #050B18;
+  --card: #0c1528;
+  --card2: #15213b;
+  --linha: #22304f;
   --texto: #eef2f8;
   --mut: #8d98ad;
   --ok: #22c55e;
@@ -26,11 +26,10 @@ h1 { font-size: 22px; } h2 { font-size: 19px; } h3 { font-size: 16px; color: var
 .topo { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 10px; padding: 12px 0; background: var(--fundo); border-bottom: 1px solid var(--linha); margin-bottom: 14px; }
 .topo .voltar { background: none; border: 0; color: var(--texto); font-size: 24px; min-width: 40px; min-height: 40px; cursor: pointer; }
 .topo .tit { flex: 1; font-weight: 700; font-size: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.logo { font-weight: 900; letter-spacing: .02em; font-size: 20px; }
-.logo b { color: var(--azul); }
+.logo-topo { height: 24px; width: auto; vertical-align: middle; margin-right: 4px; }
 
 /* navegação inferior */
-.nav { position: fixed; bottom: 0; left: 0; right: 0; z-index: 10; display: flex; justify-content: center; background: #0b0e14; border-top: 1px solid var(--linha); padding-bottom: env(safe-area-inset-bottom); }
+.nav { position: fixed; bottom: 0; left: 0; right: 0; z-index: 10; display: flex; justify-content: center; background: #000000; border-top: 1px solid var(--linha); padding-bottom: env(safe-area-inset-bottom); }
 .nav a { flex: 1; max-width: 200px; text-align: center; padding: 9px 4px 10px; color: var(--mut); text-decoration: none; font-size: 12px; }
 .nav a span { display: block; font-size: 21px; line-height: 1.2; }
 .nav a.ativo { color: var(--azul); }
@@ -45,6 +44,7 @@ h1 { font-size: 22px; } h2 { font-size: 19px; } h3 { font-size: 16px; color: var
 .item .l2 { color: var(--mut); font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .num { font-weight: 800; color: var(--azul); min-width: 48px; }
 .vazio { color: var(--mut); text-align: center; padding: 26px 10px; }
+.vazio-img { display: block; width: 180px; height: auto; margin: 0 auto 16px; }
 .mut { color: var(--mut); }
 .peq { font-size: 14px; }
 .lin { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
@@ -88,10 +88,10 @@ h1 { font-size: 22px; } h2 { font-size: 19px; } h3 { font-size: 16px; color: var
 
 /* formulários */
 label { display: block; font-size: 14px; color: var(--mut); margin: 10px 0 4px; }
-input, select, textarea { width: 100%; font: inherit; color: var(--texto); background: #0c1018; border: 1px solid var(--linha); border-radius: 10px; padding: 11px 12px; min-height: 46px; }
+input, select, textarea { width: 100%; font: inherit; color: var(--texto); background: #081020; border: 1px solid var(--linha); border-radius: 10px; padding: 11px 12px; min-height: 46px; }
 textarea { min-height: 80px; resize: vertical; }
 input:focus, select:focus, textarea:focus { outline: 2px solid var(--azul); outline-offset: 0; border-color: var(--azul); }
-.check { display: flex; align-items: center; gap: 8px; color: var(--texto); margin: 0; padding: 8px 10px; background: #0c1018; border: 1px solid var(--linha); border-radius: 10px; font-size: 15px; }
+.check { display: flex; align-items: center; gap: 8px; color: var(--texto); margin: 0; padding: 8px 10px; background: #081020; border: 1px solid var(--linha); border-radius: 10px; font-size: 15px; }
 .check input { width: 20px; height: 20px; min-height: 0; }
 .checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; }
 .busca { margin-bottom: 10px; }
@@ -99,7 +99,7 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--azul); outl
 
 /* padrão de desbloqueio */
 .padrao { display: grid; grid-template-columns: repeat(3, 56px); gap: 12px; margin: 8px 0; }
-.padrao button { width: 56px; height: 56px; border-radius: 50%; border: 2px solid var(--linha); background: #0c1018; color: var(--texto); font: 700 16px system-ui; cursor: pointer; }
+.padrao button { width: 56px; height: 56px; border-radius: 50%; border: 2px solid var(--linha); background: #081020; color: var(--texto); font: 700 16px system-ui; cursor: pointer; }
 .padrao button.on { background: var(--azul); border-color: var(--azul); color: #fff; }
 .padrao.mini { grid-template-columns: repeat(3, 30px); gap: 6px; }
 .padrao.mini span { width: 30px; height: 30px; border-radius: 50%; border: 2px solid var(--linha); display: grid; place-items: center; font-size: 12px; font-weight: 700; }
@@ -125,5 +125,7 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--azul); outl
 @media (min-width: 700px) { .fundo-modal { align-items: center; } .modal { border-radius: 18px; } }
 
 /* login */
-.login { min-height: 90vh; display: grid; place-items: center; text-align: center; }
-.login .logo { font-size: 44px; margin-bottom: 6px; }
+.login { min-height: 90vh; display: grid; place-items: center; text-align: center; isolation: isolate; }
+.login::before { content: ""; position: fixed; inset: 0; z-index: -1; background: var(--fundo) url("imagens/fundo-celular.jpg") center / cover no-repeat; }
+@media (min-aspect-ratio: 1/1) { .login::before { background-image: url("imagens/fundo-pc.jpg"); } }
+.login .logo-img { display: block; width: min(300px, 78vw); height: auto; margin: 0 auto 14px; }

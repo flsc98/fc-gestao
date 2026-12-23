@@ -10,7 +10,10 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import { firebaseConfig, EMPRESA, DONOS } from "./firebase-config.js?v=1.0";
 
-const VERSAO = "1.0";
+const VERSAO = "1.1";
+const LOGO = `<img class="logo-img" src="imagens/logo.png" width="1152" height="266" alt="FC TECH">`;
+const LOGO_TOPO = `<img class="logo-topo" src="imagens/logo-topo.png" width="578" height="96" alt="FC TECH">`;
+const VAZIO_IMG = `<img class="vazio-img" src="imagens/lista-vazia.png" width="606" height="391" alt="">`;
 const $app = document.getElementById("app");
 const configurado = !String(firebaseConfig.apiKey).includes("COLE_AQUI");
 
@@ -235,7 +238,7 @@ function render() {
   if (user === undefined) { $app.innerHTML = `<div class="login"><div class="mut">Carregando…</div></div>`; return; }
   if (!user) return telaLogin();
   if (!DONOS.includes(user.email)) return telaSemAcesso();
-  if (erroDados) { $app.innerHTML = topo(`<span class="logo">FC <b>TECH</b></span>`) + `<div class="aviso erro">${esc(erroDados)}</div><button class="btn" id="sair">Sair</button>`; $app.querySelector("#sair").onclick = () => signOut(auth); return; }
+  if (erroDados) { $app.innerHTML = topo(`${LOGO_TOPO}`) + `<div class="aviso erro">${esc(erroDados)}</div><button class="btn" id="sair">Sair</button>`; $app.querySelector("#sair").onclick = () => signOut(auth); return; }
   if (!carregado.cfg || !carregado.cli || !carregado.os) { $app.innerHTML = `<div class="login"><div class="mut">Carregando dados…</div></div>`; return; }
 
   const { partes: p, q } = rota();
@@ -256,12 +259,12 @@ function render() {
 
 /* ================= login ================= */
 function telaConfig() {
-  $app.innerHTML = `<div class="login"><div><div class="logo">FC <b>TECH</b></div><p class="mut">Gestão</p>
+  $app.innerHTML = `<div class="login"><div>${LOGO}<p class="mut">Gestão</p>
     <div class="aviso">Falta configurar o Firebase: cole os dados do projeto no arquivo <b>firebase-config.js</b> (veja o LEIAME.md).</div></div></div>`;
 }
 function telaLogin(erro = "") {
   $app.innerHTML = `<div class="login"><div style="max-width:340px">
-    <div class="logo">FC <b>TECH</b></div><p class="mut" style="margin-top:0">Gestão da assistência</p>
+    ${LOGO}<p class="mut" style="margin-top:0">Gestão da assistência</p>
     ${erro ? `<div class="aviso erro">${esc(erro)}</div>` : ""}
     <button class="btn pri bloco" id="entrar">Entrar com o Google</button>
     <p class="mut peq">Versão ${VERSAO}</p></div></div>`;
@@ -280,7 +283,7 @@ async function entrar() {
   }
 }
 function telaSemAcesso() {
-  $app.innerHTML = `<div class="login"><div style="max-width:360px"><div class="logo">FC <b>TECH</b></div>
+  $app.innerHTML = `<div class="login"><div style="max-width:360px">${LOGO}
     <div class="aviso erro">A conta ${esc(user.email)} não tem acesso a este app.</div>
     <button class="btn bloco" id="sair">Entrar com outra conta</button></div></div>`;
   $app.querySelector("#sair").onclick = () => signOut(auth);
@@ -315,7 +318,7 @@ function telaInicio() {
   const garantias = oss.filter(o => o.garantiaAte && o.garantiaAte >= hoje()).length;
   const ordem = ["pronto", "aprovacao", "peca", "reparo", "diagnostico", "recebido"];
   const lista = abertas.sort((a, b) => ordem.indexOf(a.status) - ordem.indexOf(b.status) || (b.atualizado || 0) - (a.atualizado || 0));
-  $app.innerHTML = topo(`<span class="logo">FC <b>TECH</b></span> <span class="mut peq">Gestão</span>`) + `
+  $app.innerHTML = topo(`${LOGO_TOPO} <span class="mut peq">Gestão</span>`) + `
     <div class="stats">
       ${STATUS.filter(s => s.id !== "entregue").map(s => `<a class="stat" href="#/os?st=${s.id}" style="text-decoration:none;color:inherit"><b>${abertas.filter(o => o.status === s.id).length}</b><small>${s.nome}</small></a>`).join("")}
     </div>
@@ -323,7 +326,7 @@ function telaInicio() {
       <div style="text-align:right"><div class="mut peq">Lucro (serviço − peças)</div><b>${reais(lucroMes)}</b></div></div>
       <div class="mut peq" style="margin-top:6px">${garantias} aparelho(s) em garantia</div></div>
     <h3>Em andamento (${lista.length})</h3>
-    <div class="lista">${lista.map(itemOS).join("") || `<div class="vazio">Nenhuma OS aberta. Toque em <b>+</b> para registrar um aparelho.</div>`}</div>
+    <div class="lista">${lista.map(itemOS).join("") || `<div class="vazio">${VAZIO_IMG}Nenhuma OS aberta. Toque em <b>+</b> para registrar um aparelho.</div>`}</div>
     <button class="fab" onclick="location.hash='#/os/nova'" aria-label="Nova OS">+</button>` + nav("inicio");
 }
 
@@ -335,7 +338,7 @@ function telaListaOS(q) {
     let l = oss.filter(o => filtro === "todas" ? true : filtro === "abertas" ? o.status !== "entregue" : o.status === filtro);
     if (t) l = l.filter(o => semAcento([o.clienteNome, o.marca, o.modelo, o.tipo, o.defeito, o.serie, numOS(o.num)].join(" ")).includes(t) || (dig && (soDig(o.clienteFone).includes(dig) || String(o.num) === dig)));
     l.sort((a, b) => (b.num || 0) - (a.num || 0));
-    $app.querySelector("#lista").innerHTML = l.map(itemOS).join("") || `<div class="vazio">Nenhuma OS encontrada.</div>`;
+    $app.querySelector("#lista").innerHTML = l.map(itemOS).join("") || `<div class="vazio">${VAZIO_IMG}Nenhuma OS encontrada.</div>`;
   };
   const chips = [["abertas", "Abertas"], ...STATUS.map(s => [s.id, s.nome]), ["todas", "Todas"]];
   $app.innerHTML = topo("Ordens de serviço") + `
@@ -946,18 +949,41 @@ function carregarJsPDF() {
   return jsPDFpromessa;
 }
 
+// Prepara uma imagem para o PDF: pinta o fundo e aplica a transparência. Se falhar, devolve null e o PDF sai sem ela.
+const imagensPDF = {};
+function imagemPDF(src, fundo, opacidade = 1) {
+  return imagensPDF[src] ??= new Promise(ok => {
+    const falhou = () => { delete imagensPDF[src]; ok(null); };
+    const im = new Image();
+    im.onload = () => {
+      try {
+        const c = document.createElement("canvas"); c.width = im.naturalWidth; c.height = im.naturalHeight;
+        const x = c.getContext("2d");
+        x.fillStyle = fundo; x.fillRect(0, 0, c.width, c.height);
+        x.globalAlpha = opacidade; x.drawImage(im, 0, 0);
+        ok({ dados: c.toDataURL("image/jpeg", 0.95), prop: c.height / c.width });
+      } catch { falhou(); }
+    };
+    im.onerror = falhou;
+    im.src = src;
+  });
+}
 // Monta um PDF A4 com cabeçalho da marca e uma função "escrever" que quebra páginas sozinha.
 async function novoPDF(titulo, subtitulo) {
-  const jsPDF = await carregarJsPDF();
+  const [jsPDF, logo, marca] = await Promise.all([carregarJsPDF(), imagemPDF("imagens/logo.png", "#000000"), imagemPDF("imagens/marca-dagua.png", "#ffffff", 0.08)]);
   const d = new jsPDF({ unit: "mm", format: "a4" });
   const L = 15, R = 195, W = R - L;
   const cabecalho = () => {
+    if (marca) { const w = 140, h = w * marca.prop; d.addImage(marca.dados, "JPEG", (210 - w) / 2, 155 - h / 2, w, h, "marca"); }
     d.setFillColor(0, 0, 0); d.rect(0, 0, 210, 28, "F");
-    d.setFont("helvetica", "bold"); d.setFontSize(22);
-    d.setTextColor(255, 255, 255); d.text("FC", L, 18);
-    d.setTextColor(26, 109, 255); d.text("TECH", L + d.getTextWidth("FC "), 18);
+    if (logo) { const w = 72, h = w * logo.prop; d.addImage(logo.dados, "JPEG", L, 14 - h / 2, w, h, "logo"); }
+    else {
+      d.setFont("helvetica", "bold"); d.setFontSize(22);
+      d.setTextColor(255, 255, 255); d.text("FC", L, 18);
+      d.setTextColor(26, 109, 255); d.text("TECH", L + d.getTextWidth("FC "), 18);
+    }
     d.setFont("helvetica", "normal"); d.setFontSize(9); d.setTextColor(220, 225, 235);
-    const info = [cfg.nome !== "FC TECH" ? cfg.nome : "Assistência técnica", `WhatsApp ${cfg.fone}`, [cfg.endereco, cfg.cidade].filter(Boolean).join(" · "), cfg.documento ? "CPF/CNPJ " + cfg.documento : ""].filter(Boolean);
+    const info = [cfg.nome !== "FC TECH" ? cfg.nome : logo ? "" : "Assistência técnica", `WhatsApp ${cfg.fone}`, [cfg.endereco, cfg.cidade].filter(Boolean).join(" · "), cfg.documento ? "CPF/CNPJ " + cfg.documento : ""].filter(Boolean);
     info.forEach((t, i) => d.text(t, R, 9 + i * 4.2, { align: "right" }));
     d.setTextColor(20, 20, 20);
   };

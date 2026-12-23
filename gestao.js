@@ -175,13 +175,13 @@ export function criarGestao(k) {
   }
 
   /* ================= escolha de peças do estoque ================= */
-  function escolherPeca(aoEscolher, { novo = false, comSaldo = true, titulo = "Peça do estoque", fora = "" } = {}) {
+  function escolherPeca(aoEscolher, { novo = false, comSaldo = true, titulo = "Peça do estoque", fora = "", so = () => true } = {}) {
     modal(`<h2>${titulo}</h2><input id="bp" type="search" placeholder="Buscar peça"><div class="lista" id="lp" style="margin-top:10px"></div>
       <div class="acoes"><button type="button" class="btn" data-fechar>Fechar</button></div>`, m => {
       const inp = m.querySelector("#bp"), lp = m.querySelector("#lp");
       const des = () => {
         const t = semAcento(inp.value.trim()).split(/\s+/).filter(Boolean);
-        const l = D.produtos.filter(p => p.id !== fora && t.every(x => semAcento(p.nome).includes(x))).map(p => [p, est(p.id)]).filter(([, e]) => !comSaldo || e.saldo > 0).slice(0, 40);
+        const l = D.produtos.filter(p => p.id !== fora && so(p) && t.every(x => semAcento(p.nome).includes(x))).map(p => [p, est(p.id)]).filter(([, e]) => !comSaldo || e.saldo > 0).slice(0, 40);
         lp.innerHTML = l.map(([p, e]) => `<button type="button" class="item" data-p="${p.id}" style="text-align:left;font:inherit"><div class="meio"><div class="l1">${esc(p.nome)}</div><div class="l2">${esc(p.condicao || "")} · custo ${reais(e.medio)}</div></div><b>${e.saldo} un.</b></button>`).join("")
           + (novo && inp.value.trim() ? `<button type="button" class="btn" id="np">+ Cadastrar "${esc(inp.value.trim())}"</button>` : "")
           || `<p class="mut">${novo ? "Digite o nome para buscar ou cadastrar." : "Nada com saldo encontrado. Se ainda não está no estoque, cadastre primeiro pelo + do Estoque."}</p>`;
@@ -195,7 +195,7 @@ export function criarGestao(k) {
     });
   }
   // lista editável de peças dentro de um formulário. entrada = compra (aceita peça nova e pede o valor pago)
-  function editorPecas(caixa, itens, { entrada = false, proprio = {} } = {}, mudou = () => {}) {
+  function editorPecas(caixa, itens, { entrada = false, proprio = {}, so, titulo } = {}, mudou = () => {}) {
     const desenhar = () => {
       caixa.innerHTML = itens.map((i, n) => {
         const livre = i.produtoId ? est(i.produtoId).saldo + (proprio[i.produtoId] || 0) : 0;
@@ -220,7 +220,7 @@ export function criarGestao(k) {
         const ja = p.id && itens.find(i => i.produtoId === p.id);
         if (ja) ja.qtd++; else itens.push({ produtoId: p.id, nome: p.nome, condicao: p.condicao || "Novo", qtd: 1, custoUn: cent(e.medio) });
         desenhar();
-      }, { novo: entrada, comSaldo: !entrada })
+      }, { novo: entrada, comSaldo: !entrada, so, titulo })
     };
   }
   const custoPecas = itens => cent(soma(itens, i => i.qtd * i.custoUn));
@@ -527,10 +527,18 @@ export function criarGestao(k) {
     $("#excluir")?.addEventListener("click", () => confirmar("Excluir esta peça?", p.nome, async () => { await gravar([{ t: "del", c: "produtos", id }]); ir("#/estoque"); }));
   }
 
+  // campos da montagem: cada um lista só as peças da sua categoria; o último pega o que sobrar
+  const PARTES = [["Processador", "Processadores"], ["Placa-mãe", "Placas-mãe"], ["Kit de placa e processador", "Kits de placa e processador"], ["Memória RAM", "Memória RAM"], ["Placa de vídeo", "Placas de vídeo"], ["SSD e HD", "SSD e HD"], ["Fonte", "Fontes"], ["Gabinete", "Gabinetes"], ["Coolers e fans", "Coolers e fans"], ["Monitor", "Monitores"], ["Teclado, mouse e mousepad", "Teclado, mouse e mousepad"], ["Cabos e adaptadores", "Cabos e adaptadores"], ["Outras peças", ""]];
   function telaMontar() {
     k.editando(true);
-    const itens = [];
-    $app.innerHTML = topo("Montar PC", "#/estoque") + `<div class="card"><h3>Peças</h3><div id="pecas"></div><button class="btn" id="addPeca" style="margin-top:8px">+ Peça do estoque</button></div>
+    const partes = PARTES.map(([nome, cat]) => {
+      const so = p => { const c = categoriaDe(p); return cat ? c === cat : c !== "PCs montados" && !PARTES.some(x => x[1] === c); };
+      return { nome, so, itens: [], tem: D.produtos.filter(p => so(p) && est(p.id).saldo > 0).length };
+    });
+    const todos = () => partes.flatMap(p => p.itens);
+    $app.innerHTML = topo("Montar PC", "#/estoque") + `<div class="card"><h3>Peças</h3>${partes.map((p, i) => `<div class="parte"><div class="entre"><div><b>${p.nome}</b><div class="peq mut">${p.tem ? `${p.tem} ${p.tem > 1 ? "opções" : "opção"} no estoque` : "nada no estoque"}</div></div>
+        <button class="btn peq" data-parte="${i}" aria-label="Adicionar ${p.nome}" ${p.tem ? "" : "disabled"}>+ Adicionar</button></div><div data-itens="${i}"></div></div>`).join("")}
+        <p class="peq mut">Dá para colocar mais de uma peça no mesmo campo. Se uma peça estiver no campo errado, troque a categoria dela em Estoque → Editar.</p></div>
       <div class="card"><div class="grade2"><div><label for="margem">Margem (%)</label><input id="margem" inputmode="decimal" value="${valIn(cfg().margemPC)}"></div>
         <div class="dado"><div class="r" style="margin-top:10px">Custo das peças</div><span class="total" id="custo"></span></div></div>
         <div class="entre" style="margin-top:10px"><span>Preço de venda sugerido</span><span class="total" id="preco"></span></div></div>
@@ -539,14 +547,14 @@ export function criarGestao(k) {
         <p class="peq mut">Vinculada, a peça mostra em qual PC ela está quando você pesquisar por ela no estoque.</p>
         <div class="acoes"><button class="btn pri" id="vender">Registrar a venda</button><button class="btn" id="guardar">Já montei: guardar no estoque</button></div>
         <p class="peq mut">Só para calcular? É só sair da tela: nada muda no estoque. Ao guardar, as peças saem e o PC pronto entra com o custo somado.</p></div>`;
-    const preco = () => Math.ceil(custoPecas(itens) * (1 + numIn($("#margem").value) / 100));
-    const conta = () => { $("#custo").textContent = reais(custoPecas(itens)); $("#preco").textContent = reais(preco()); };
-    const ed = editorPecas($("#pecas"), itens, {}, conta);
-    $("#addPeca").onclick = ed.adicionar; $("#margem").oninput = conta;
-    const usados = () => itens.filter(i => i.qtd > 0);
+    const preco = () => Math.ceil(custoPecas(todos()) * (1 + numIn($("#margem").value) / 100));
+    const conta = () => { $("#custo").textContent = reais(custoPecas(todos())); $("#preco").textContent = reais(preco()); };
+    partes.forEach((p, i) => { $(`[data-parte="${i}"]`).onclick = editorPecas($(`[data-itens="${i}"]`), p.itens, { so: p.so, titulo: p.nome }, conta).adicionar; });
+    $("#margem").oninput = conta;
+    const usados = () => todos().filter(i => i.qtd > 0);
     $("#vender").onclick = () => {
       if (!usados().length) return toast("Escolha as peças");
-      rascunho = { item: $("#nome").value.trim(), categoria: "PC gamer", itens: usados(), custo: custoPecas(itens), valor: preco() };
+      rascunho = { item: $("#nome").value.trim(), categoria: "PC gamer", itens: usados(), custo: custoPecas(usados()), valor: preco() };
       trocarPara("#/vendas/nova");
     };
     $("#guardar").onclick = async e => {

@@ -101,35 +101,134 @@ export function criarGestao(k) {
   const pendentes = c => c.chegou === false ? (c.itens || []).map((i, n) => ({ c, i, n })).filter(x => !x.i.chegouEm) : [];
   // uma linha por peça; compra sem peças vira uma linha só (n = -1)
   const aChegar = () => D.compras.filter(c => c.chegou === false).sort((a, b) => a.data.localeCompare(b.data) || (a.criado || 0) - (b.criado || 0))
-    .flatMap(c => c.itens?.length ? pendentes(c) : [{ c, n: -1, i: { nome: c.desc, qtd: c.qtd || 1, custoUn: c.valor / (c.qtd || 1) } }]);
-  const qtdAChegar = id => soma(aChegar().filter(x => x.i.produtoId === id), x => x.i.qtd);
+    .flatMap(c => c.itens?.length ? pendentes(c) : [{ c, n: -1, i: { nome: c.desc, qtd: c.qtd || 1, custoUn: c.valor / (c.qtd || 1), situacao: c.situacao, nota: c.nota } }]);
+  const qtdAChegar = (id, devolver) => soma(aChegar().filter(x => x.i.produtoId === id && (x.i.situacao === "devolver") === devolver), x => x.i.qtd);
   const movCompra = (cid, desc, i, n, data) => novoMov(`compra_${cid}_${n}`, { data, tipo: "entrada", produtoId: i.produtoId, qtd: i.qtd, valorUn: i.custoUn, obs: `Compra: ${desc}`, origem: "compra", origemId: cid });
-  // chegadas: [[posição do item, quantidade que chegou]]. Se chegou só uma parte, o resto vira outro item, que continua a chegar.
-  function opsChegada(c, chegadas, data) {
+  // tira q unidades do item n; se sobrar, o resto vira outro item no fim da lista (as posições não mudam)
+  function separar(itens, n, q) {
+    const i = itens[n], resto = Math.round((i.qtd - q) * 1000) / 1000;
+    const sobra = resto > 0 ? { ...i, qtd: resto } : null;
+    if (sobra) itens.push(sobra);
+    i.qtd = q;
+    return { i, sobra };
+  }
+  const semMarcacao = i => { delete i.situacao; delete i.nota; };
+  // chegadas: [[posição do item, quantidade que chegou]]. Se chegou só uma parte, o resto continua a chegar.
+  // falta: { nota } quando chegou incompleto; o que não entrou fica marcado com o que faltou.
+  function opsChegada(c, chegadas, data, falta = null) {
     const itens = limpo(c.itens || []), ops = [];
     for (const [n, q] of chegadas) {
-      const i = itens[n], resto = Math.round((i.qtd - q) * 1000) / 1000;
-      if (resto > 0) itens.push({ ...i, qtd: resto });
-      Object.assign(i, { qtd: q, chegouEm: data });
-      ops.push(movCompra(c.id, c.desc, i, n, data));
+      const { i, sobra } = q > 0 ? separar(itens, n, q) : { i: null, sobra: itens[n] };
+      if (i) { semMarcacao(i); i.chegouEm = data; ops.push(movCompra(c.id, c.desc, i, n, data)); }
+      if (falta && sobra) Object.assign(sobra, { situacao: "incompleto", nota: falta.nota });
     }
-    return [{ t: "upd", c: "compras", id: c.id, d: { itens, chegou: itens.every(i => i.chegouEm) } }, ...ops];
+    const chegou = itens.every(i => i.chegouEm);
+    return [{ t: "upd", c: "compras", id: c.id, d: { itens, chegou, ...(chegou ? { situacao: "", nota: "" } : {}) } }, ...ops];
   }
-  function modalChegada(c, n) {
-    const i = c.itens?.[n], outras = pendentes(c).filter(x => x.n !== n), semPeca = !i && categoriaCompra(c) === "Estoque";
-    modal(`<h2>Registrar chegada</h2><p><b>${esc(i ? i.nome : c.desc)}</b></p>
-      ${semPeca ? `<p class="peq mut">Nenhuma peça foi escolhida nesta compra, então nada entra no estoque. Para dar entrada, abra a compra, toque em "+ Peça" e marque que chegou.</p>` : ""}
-      <div class="grade2">${i ? `<div><label for="q">Quantidade que chegou (de ${valIn(i.qtd)})</label>${campoQtd(`id="q"`, valIn(i.qtd), { max: i.qtd })}</div>` : ""}<div><label for="d">Chegou em</label><input id="d" type="date" value="${hoje()}"></div></div>
-      ${outras.length ? `<label class="check" style="margin-top:12px"><input type="checkbox" id="outras"> ${outras.length > 1 ? `Chegaram também as outras ${outras.length} peças` : "Chegou também a outra peça"} desta compra</label>` : ""}
-      ${i ? `<p class="peq mut">Entra no estoque por ${reais(i.custoUn)} cada. Se chegar só uma parte, o resto continua a chegar.</p>` : ""}
-      <div class="acoes"><button class="btn pri" id="ok">${semPeca ? "Só marcar que chegou" : "Chegou"}</button>${semPeca ? `<button class="btn" id="abrir">Abrir a compra</button>` : ""}<button class="btn" data-fechar>Cancelar</button></div>`, m => {
-      m.querySelector("#abrir")?.addEventListener("click", () => { fecharModal(); ir(`#/compras/${c.id}`); });
+  // marca o que está a chegar (situacao: "devolver", "incompleto" ou "" para voltar ao normal)
+  function opsMarcar(c, n, q, situacao, nota) {
+    if (n < 0) return [{ t: "upd", c: "compras", id: c.id, d: { situacao, nota } }];
+    const itens = limpo(c.itens), { i } = separar(itens, n, q);
+    semMarcacao(i); if (situacao) Object.assign(i, { situacao, nota });
+    return [{ t: "upd", c: "compras", id: c.id, d: { itens } }];
+  }
+  /* devolução: o valor do que foi devolvido sai da compra e fica guardado em compras.devolvidos.
+     Quando não sobra nada, a compra fica cancelada (compras.cancelada = data), com valor zero. */
+  function opsDevolver(c, n, q, nota, em) {
+    const itens = limpo(c.itens || []), i = itens[n], tinha = c.qtd || soma(itens, x => x.qtd) || 1;
+    let v = i ? Math.min(c.valor, cent(q * i.custoUn)) : c.valor, valor = cent(c.valor - v);
+    const d = i ? { produtoId: i.produtoId, nome: i.nome, qtd: q, custoUn: i.custoUn } : { produtoId: "", nome: c.desc, qtd: tinha, custoUn: c.valor / tinha };
+    if (i) { i.qtd = Math.round((i.qtd - q) * 1000) / 1000; if (i.qtd <= 0) itens.splice(n, 1); }
+    if (!itens.length && valor <= 0.05) { v = c.valor; valor = 0; } // centavos que sobram da divisão
+    const chegou = !i || c.chegou !== false || itens.every(x => x.chegouEm), cancelada = !itens.length && !valor ? em : "";
+    const movs = itens.map((x, k) => c.chegou !== false || x.chegouEm ? movCompra(c.id, c.desc, x, k, x.chegouEm || c.data) : null).filter(Boolean);
+    return [{ t: "upd", c: "compras", id: c.id, d: { itens, valor, qtd: cancelada ? 0 : Math.max(1, Math.round((tinha - d.qtd) * 1000) / 1000), chegou, cancelada, situacao: "", nota: "", devolvidos: [...(c.devolvidos || []), { ...d, valor: v, em, nota }] } },
+      ...apagarMovs("compra", c.id).filter(m => !movs.some(x => x.id === m.id)), ...movs];
+  }
+  // desfaz uma devolução: o valor volta para a compra e o produto volta para "a chegar"
+  function opsDesfazerDevolucao(c, k) {
+    const itens = limpo(c.itens || []), d = c.devolvidos[k], ops = [];
+    if (c.chegou !== false) itens.forEach(i => { i.chegouEm = i.chegouEm || c.data; });
+    if (d.produtoId) {
+      itens.push({ produtoId: d.produtoId, nome: d.nome, qtd: d.qtd, custoUn: d.custoUn });
+      if (!porId("produtos", d.produtoId)) ops.push({ t: "set", c: "produtos", id: d.produtoId, d: { nome: d.nome, marca: "", condicao: "Novo", categoria: adivinhar(d.nome), criado: Date.now() } });
+    }
+    return [{ t: "upd", c: "compras", id: c.id, d: { itens, valor: cent(c.valor + d.valor), qtd: (c.cancelada ? 0 : c.qtd || 0) + d.qtd, chegou: false, cancelada: "", devolvidos: c.devolvidos.filter((_, x) => x !== k) } }, ...ops];
+  }
+  const cartaoDevolvidos = c => c.devolvidos?.length ? `<div class="card"><h3>Devolvidos</h3><div class="lista">${c.devolvidos.map((d, k) => `<div class="item" style="cursor:default"><div class="num">${valIn(d.qtd)}</div><div class="meio"><div class="l1">${esc(d.nome)}</div><div class="l2">Devolvido em ${dataBR(d.em)}${d.nota ? " · " + esc(d.nota) : ""}</div></div><b>${reais(d.valor)}</b><button type="button" class="btn peq" data-volta="${k}">Desfazer</button></div>`).join("")}</div></div>` : "";
+  const ligarDevolvidos = c => $app.querySelectorAll("[data-volta]").forEach(b => b.onclick = () => confirmar("Desfazer esta devolução?", "O valor volta para a compra e o produto volta para Produtos a chegar.", async () => {
+    await gravar(opsDesfazerDevolucao(c, +b.dataset.volta)); toast("Voltou para Produtos a chegar"); ir("#/estoque");
+  }, "Desfazer"));
+
+  /* o que já entrou no estoque por uma compra pode ser devolvido até 10 dias depois da entrada */
+  const PRAZO_DEVOLVER = 10;
+  const maisDias = (iso, n) => { const d = parseIso(iso); return isoDe(new Date(d.getFullYear(), d.getMonth(), d.getDate() + n)); };
+  const devolviveis = () => D.compras.flatMap(c => (c.itens || []).map((i, n) => ({ c, i, n, entrou: i.chegouEm || (c.chegou !== false ? c.data : "") })))
+    .filter(x => x.entrou && porId("produtos", x.i.produtoId)).map(x => ({ ...x, ate: maisDias(x.entrou, PRAZO_DEVOLVER), max: Math.max(0, Math.min(x.i.qtd, est(x.i.produtoId).saldo)) }))
+    .filter(x => x.ate >= hoje()).sort((a, b) => a.ate.localeCompare(b.ate));
+  const linhaDevolver = x => `<div class="item" style="cursor:default"><div class="num">${valIn(x.i.qtd)}</div><a class="meio" href="#/compras/${x.c.id}" style="color:inherit;text-decoration:none"><div class="l1">${esc(porId("produtos", x.i.produtoId).nome)}</div><div class="l2">Entrou em ${dataBR(x.entrou)} · devolver até ${dataBR(x.ate)}</div>${x.max < x.i.qtd ? `<div class="l2">${x.max ? `Só ${valIn(x.max)} no estoque` : "Já foi vendida, usada ou vinculada"}</div>` : ""}</a><button class="btn peq" data-devolver="${x.c.id}" data-n="${x.n}" ${x.max ? "" : "disabled"}>Devolver</button></div>`;
+  function aoTocarDevolver(e) {
+    const b = e.target.closest("[data-devolver]"), x = b && devolviveis().find(y => y.c.id === b.dataset.devolver && y.n === +b.dataset.n);
+    if (x) modalDevolver(x);
+  }
+  function modalDevolver({ c, i, n, max }) {
+    const outros = c.itens.length > 1;
+    modal(`<h2>Devolver produto</h2><p><b>${esc(i.nome)}</b></p>
+      <div class="grade2"><div><label for="q">Quantidade (até ${valIn(max)})</label>${campoQtd(`id="q"`, valIn(max), { max })}</div><div><label for="d">Data</label><input id="d" type="date" value="${hoje()}"></div></div>
+      <label for="o">Motivo (opcional)</label><input id="o" placeholder="Ex.: veio com defeito">
+      <p class="peq mut">Sai do estoque e o valor sai da compra. ${outros ? "Os outros produtos desta compra continuam nela." : "Devolvendo tudo, a compra fica cancelada."} Dá para desfazer abrindo a compra.</p>
+      <div class="acoes"><button class="btn pri" id="ok">Devolver</button><button class="btn" data-fechar>Cancelar</button></div>`, m => {
       m.querySelector("#ok").onclick = async ev => {
-        const q = i ? numIn(m.querySelector("#q").value) : 0;
-        if (i && q <= 0) return toast("Coloque a quantidade"); if (i && q > i.qtd) return toast(`Só faltam ${valIn(i.qtd)}`);
-        const l = i ? [[n, q], ...(m.querySelector("#outras")?.checked ? outras.map(x => [x.n, x.i.qtd]) : [])] : [];
+        const q = numIn(m.querySelector("#q").value);
+        if (q <= 0) return toast("Coloque a quantidade"); if (q > max) return toast(`Só dá para devolver ${valIn(max)}`);
         ev.target.disabled = true;
-        try { await gravar(opsChegada(c, l, m.querySelector("#d").value || hoje())); fecharModal(); toast(i ? "Entrou no estoque" : "Marcado como entregue"); } catch (x) { ev.target.disabled = false; falha(x); }
+        try { await devolver(c, n, q, m); } catch (x) { ev.target.disabled = false; falha(x); }
+      };
+    });
+  }
+  async function devolver(c, n, q, m) {
+    const ops = opsDevolver(c, n, q, m.querySelector("#o").value.trim(), m.querySelector("#d").value || hoje());
+    await gravar(ops); fecharModal(); toast(ops[0].d.cancelada ? "Devolvido: compra cancelada" : "Devolvido: valor retirado da compra");
+  }
+
+  const SITUACOES = { devolver: "↩️ Será devolvido", incompleto: "⚠️ Chegou incompleto" };
+  function modalChegada(c, n) {
+    const i = c.itens?.[n], marcado = (i || c).situacao || "", outras = pendentes(c).filter(x => x.n !== n && !x.i.situacao), semPeca = !i && categoriaCompra(c) === "Estoque";
+    const ops = [["ok", marcado ? "Chegou tudo certo / vou ficar com ele" : "Chegou tudo certo"], ["incompleto", "Chegou incompleto"], ["devolver", "Será devolvido"], ["devolvido", "Já devolvi (cancela a compra)"], ...(marcado ? [["normal", "Ainda vai chegar (tirar a marcação)"]] : [])];
+    const ROT = { ok: "Quantidade que chegou", incompleto: "Quantas entram no estoque agora", devolver: "Quantas serão devolvidas", devolvido: "Quantas foram devolvidas", normal: "Quantidade" };
+    modal(`<h2>${marcado ? "Resolver" : "Registrar chegada"}</h2><p><b>${esc(i ? i.nome : c.desc)}</b></p>
+      <label for="sit">O que aconteceu</label><select id="sit">${ops.map(([v, t]) => `<option value="${v}" ${v === (marcado === "devolver" ? "devolvido" : "ok") ? "selected" : ""}>${t}</option>`).join("")}</select>
+      <div class="grade2">${i ? `<div><label for="q" id="rq"></label>${campoQtd(`id="q"`, valIn(i.qtd), { min: 0, max: i.qtd })}</div>` : ""}<div id="cd"><label for="d">Data</label><input id="d" type="date" value="${hoje()}"></div></div>
+      <div id="co"><label for="o" id="ro"></label><input id="o" value="${esc((i || c).nota || "")}"></div>
+      ${outras.length ? `<label class="check" style="margin-top:12px" id="co2"><input type="checkbox" id="outras"> ${outras.length > 1 ? `Chegaram também as outras ${outras.length} peças` : "Chegou também a outra peça"} desta compra</label>` : ""}
+      <p class="peq mut" id="dica"></p>
+      <div class="acoes"><button class="btn pri" id="ok">Salvar</button>${semPeca ? `<button class="btn" id="abrir">Abrir a compra</button>` : ""}<button class="btn" data-fechar>Cancelar</button></div>`, m => {
+      const el = s => m.querySelector(s), sit = () => el("#sit").value;
+      const ver = () => {
+        const v = sit();
+        if (i) { el("#rq").textContent = `${ROT[v]} (de ${valIn(i.qtd)})`; el("#q").value = valIn(v === "incompleto" ? Math.max(0, i.qtd - 1) : i.qtd); }
+        el("#cd").hidden = v === "devolver" || v === "normal" || (v === "incompleto" && !i);
+        el("#co").hidden = v === "ok" || v === "normal"; el("#ro").textContent = v === "incompleto" ? "O que faltou" : "Motivo (opcional)";
+        if (el("#co2")) el("#co2").hidden = v !== "ok";
+        el("#dica").textContent = v === "ok" ? (i ? `Entra no estoque por ${reais(i.custoUn)} cada. Se chegar só uma parte, o resto continua a chegar.` : semPeca ? `Nenhuma peça foi escolhida nesta compra, então nada entra no estoque. Para dar entrada, abra a compra, toque em "+ Peça" e marque que chegou.` : "A compra fica como entregue.")
+          : v === "incompleto" ? `${i ? "O que estiver certo entra no estoque. " : ""}O que faltou continua em Produtos a chegar, marcado, até você resolver.`
+          : v === "devolver" ? "Não entra no estoque. Fica marcado em Produtos a chegar até você confirmar que devolveu."
+          : v === "devolvido" ? `Não entra no estoque e o valor sai da compra. ${c.itens?.length > 1 ? "Os outros produtos desta compra continuam nela." : "Devolvendo tudo, a compra fica cancelada."} Dá para desfazer abrindo a compra.` : "Volta a ficar só como a chegar.";
+      };
+      el("#sit").onchange = ver; ver();
+      el("#abrir")?.addEventListener("click", () => { fecharModal(); ir(`#/compras/${c.id}`); });
+      el("#ok").onclick = async ev => {
+        const v = sit(), q = i ? numIn(el("#q").value) : 0, nota = el("#o").value.trim(), data = el("#d").value || hoje();
+        if (i && (q < 0 || (q <= 0 && v !== "incompleto"))) return toast("Coloque a quantidade"); if (i && q > i.qtd) return toast(`Só faltam ${valIn(i.qtd)}`);
+        if (v === "incompleto" && !nota) return toast("Escreva o que faltou");
+        if (v === "incompleto" && i && q >= i.qtd) return toast(`Se todas entram no estoque, escolha "Chegou tudo certo"`);
+        ev.target.disabled = true;
+        try {
+          if (v === "devolvido") return await devolver(c, n, q, m);
+          if (v === "devolver" || v === "normal" || (v === "incompleto" && !i)) await gravar(opsMarcar(c, n, q, v === "normal" ? "" : v, v === "normal" ? "" : nota));
+          else await gravar(opsChegada(c, i ? [[n, q], ...(v === "ok" && el("#outras")?.checked ? outras.map(x => [x.n, x.i.qtd]) : [])] : [], data, v === "incompleto" ? { nota } : null));
+          fecharModal(); toast(v === "devolver" ? "Marcado para devolver" : v === "incompleto" ? "Marcado como incompleto" : v === "normal" ? "Marcação retirada" : i ? "Entrou no estoque" : "Marcado como entregue");
+        } catch (x) { ev.target.disabled = false; falha(x); }
       };
     });
   }
@@ -302,7 +401,7 @@ export function criarGestao(k) {
           <div><label style="margin-top:0">Condição</label><select data-n="${n}" data-c="condicao">${["Novo", "Usado"].map(c => `<option ${i.condicao === c ? "selected" : ""}>${c}</option>`).join("")}</select></div>
           <div><label style="margin-top:0">Categoria</label><select data-n="${n}" data-c="categoria">${opcoesCat(i.categoria || adivinhar(i.nome))}</select></div>`}</div>
         <div class="peq mut" data-un="${n}" style="margin-top:4px"></div>
-        ${i.chegouEm ? `<div class="peq" style="margin-top:4px">✓ Chegou em ${dataBR(i.chegouEm)}${desfazer ? ` <button type="button" class="btn peq" data-desf="${n}">Desfazer chegada</button>` : ""}</div>` : ""}</div>`).join("")
+        ${i.chegouEm ? `<div class="peq" style="margin-top:4px">✓ Chegou em ${dataBR(i.chegouEm)}${desfazer ? ` <button type="button" class="btn peq" data-desf="${n}">Desfazer chegada</button>` : ""}</div>` : i.situacao ? `<div class="peq" style="margin-top:4px">${SITUACOES[i.situacao]}${i.nota ? ": " + esc(i.nota) : ""}</div>` : ""}</div>`).join("")
         + `<div class="peq" id="avEnt" style="color:#fca5a5;margin-top:6px"></div><button type="button" class="btn peq" id="igual" hidden style="margin-top:6px">Dividir por igual</button>`;
       calcular();
     }
@@ -332,7 +431,7 @@ export function criarGestao(k) {
     return {
       fechar: () => { acertarQtd(); calcular(); return qtdCompra() || 1; },
       adicionar: () => escolherPeca(p => {
-        const ja = p.id && itens.find(i => i.produtoId === p.id && !i.chegouEm);
+        const ja = p.id && itens.find(i => i.produtoId === p.id && !i.chegouEm && !i.situacao);
         if (ja) { ja.qtd++; ja.qtdManual = true; }
         else itens.push({ produtoId: p.id, nome: p.nome, marca: p.marca || "", condicao: p.condicao || "Novo", qtd: itens.length ? 1 : qtdCompra() || 1, custoUn: 0, tot: 0 });
         acertarQtd(); desenhar();
@@ -439,11 +538,12 @@ export function criarGestao(k) {
   }
 
   /* ================= compras ================= */
-  const itemCompra = c => `<a class="item" href="#/compras/${c.id}"><div class="meio"><div class="l1">${esc(c.desc)}</div><div class="l2">${c.recorrente ? "🔁 " : ""}${c.chegou === false ? "🚚 a chegar · " : ""}${dataBR(c.data)} · ${esc([categoriaCompra(c), referenciaCompra(c)].filter(Boolean).join(" · "))}</div></div><div style="text-align:right"><b>${reais(c.valor)}</b>${c.qtd > 1 ? `<div class="peq mut">${c.qtd} × ${reais(c.valor / c.qtd)}</div>` : ""}</div></a>`;
+  const valorPago = c => cent(c.valor + soma(c.devolvidos || [], d => d.valor)); // antes das devoluções
+  const itemCompra = c => `<a class="item" href="#/compras/${c.id}"><div class="meio"><div class="l1">${esc(c.desc)}</div><div class="l2">${c.recorrente ? "🔁 " : ""}${c.chegou === false ? ({ devolver: "↩️ será devolvido", incompleto: "⚠️ incompleto" }[[c, ...pendentes(c).map(x => x.i)].find(x => x.situacao)?.situacao] || "🚚 a chegar") + " · " : ""}${c.devolvidos?.length && !c.cancelada ? "↩️ devolvido em parte · " : ""}${dataBR(c.data)} · ${esc([categoriaCompra(c), referenciaCompra(c)].filter(Boolean).join(" · "))}</div></div><div style="text-align:right">${c.cancelada ? `<span class="tag">Cancelada</span><div class="peq mut"><s>${reais(valorPago(c))}</s></div>` : `<b>${reais(c.valor)}</b>`}${c.qtd > 1 ? `<div class="peq mut">${c.qtd} × ${reais(c.valor / c.qtd)}</div>` : ""}</div></a>`;
   const proximaData = (iso, cada) => cada === "ano" ? somaMeses(iso, 12) : cada === "semana" ? isoDe(new Date(parseIso(iso).getTime() + 7.5 * 864e5)) : somaMeses(iso, 1);
   // a compra mais recente de uma série guarda a próxima data; ao registrar a seguinte, a série passa para ela
   const recorrentes = () => D.compras.filter(c => c.recorrente?.proxima).sort((a, b) => a.recorrente.proxima.localeCompare(b.recorrente.proxima));
-  const itemRecorrente = c => { const d = c.recorrente.proxima; return `<div class="item" style="cursor:default"><div class="meio"><div class="l1">${esc(c.desc)}</div><div class="l2">${reais(c.valor)} · ${d < hoje() ? "era para" : "próxima em"} ${dataBR(d)}</div></div><a class="btn peq" href="#/compras/${c.id}">Editar</a><a class="btn peq pri" href="#/compras/nova?rec=${c.id}">Registrar</a></div>`; };
+  const itemRecorrente = c => { const d = c.recorrente.proxima; return `<div class="item" style="cursor:default"><div class="meio"><div class="l1">${esc(c.desc)}</div><div class="l2">${reais(valorPago(c))} · ${d < hoje() ? "era para" : "próxima em"} ${dataBR(d)}</div></div><a class="btn peq" href="#/compras/${c.id}">Editar</a><a class="btn peq pri" href="#/compras/nova?rec=${c.id}">Registrar</a></div>`; };
   function telaCompras(q) {
     const ym = mesDaRota(q), rec = recorrentes(); let busca = "", cat = "";
     const doMes = D.compras.filter(c => c.data.startsWith(ym)), porCat = {};
@@ -468,10 +568,11 @@ export function criarGestao(k) {
   function telaFormCompra(id) {
     const c = id ? porId("compras", id) : null;
     if (id && !c) return ir("#/compras");
+    if (c?.cancelada) return telaCompraCancelada(c);
     k.editando(true);
     const serie = !c && porId("compras", rota().q.get("rec")); // registrando a próxima de uma compra recorrente
-    const o = c || (serie ? { ...serie, data: hoje() } : { data: hoje(), categoria: "Estoque", valor: 0 }), itens = limpo(o.itens || []).filter(i => c || porId("produtos", i.produtoId));
-    if (!c) itens.forEach(i => { delete i.chegouEm; });
+    const o = c || (serie ? { ...serie, data: hoje(), valor: valorPago(serie) } : { data: hoje(), categoria: "Estoque", valor: 0 }), itens = limpo(o.itens || []).filter(i => c || porId("produtos", i.produtoId));
+    if (!c) itens.forEach(i => { delete i.chegouEm; semMarcacao(i); });
     const refs = [...new Set(D.compras.slice().sort((a, b) => b.data.localeCompare(a.data)).map(referenciaCompra).filter(Boolean))].slice(0, 40), cat = categoriaCompra(o), rec = o.recorrente;
     const qtd0 = o.qtd || Math.max(1, soma(itens, i => i.qtd)); // compra antiga não tem quantidade gravada
     $app.innerHTML = topo(c ? "Compra" : "Nova compra", `#/compras?m=${o.data.slice(0, 7)}`) + `<form id="f" autocomplete="off">
@@ -492,6 +593,7 @@ export function criarGestao(k) {
         <button type="button" class="btn" id="addPeca" style="margin-top:8px">+ Peça</button>
         <p class="peq mut">O custo de cada unidade é o valor total dividido pela quantidade. Se as peças tiveram preços diferentes, digite o total de cada uma. Só para peças que vão para o estoque. Peça comprada para um conserto específico não precisa.</p></div>
       <button class="btn pri bloco" type="submit">${c ? "Salvar alterações" : "Registrar compra"}</button></form>
+      ${c ? cartaoDevolvidos(c) : ""}
       ${c ? `<button class="btn perigo" id="excluir" style="margin-top:14px">Excluir compra</button>` : ""}`;
     const DICAS = { Estoque: "Peças e aparelhos para montar ou revender.", Ferramenta: "Ferramentas e materiais usados na assistência.", Reparo: "Produtos usados nos consertos.", Marketing: "Anúncios, placas, cartões e divulgação.", Outros: "O que não se encaixa nas outras." };
     const verCat = () => { const x = $("#cat").value; $("#catDica").textContent = DICAS[x] || ""; $("#boxEst").hidden = !["Estoque", "Reparo"].includes(x) && !itens.length; };
@@ -520,8 +622,8 @@ export function criarGestao(k) {
           i.produtoId = novoId("produtos"); ops.push({ t: "set", c: "produtos", id: i.produtoId, d: { nome: i.nome, marca: (i.marca || "").trim(), condicao: i.condicao, categoria: i.categoria || adivinhar(i.nome), criado: Date.now() } });
         }
         // o que estava a chegar e foi marcado agora entra com a data de hoje; desmarcar uma compra entregue devolve tudo para "a chegar"
-        for (const i of usados) if (chegou) { if (c?.chegou === false && !i.chegouEm) i.chegouEm = hoje(); } else if (c && c.chegou !== false) i.chegouEm = "";
-        const d = { data: $("#data").value, categoria: $("#cat").value, chegou: chegou || (usados.length > 0 && usados.every(i => i.chegouEm)), recorrente: $("#rec").checked ? { cada: $("#cada").value, proxima: $("#prox").value || proximaData($("#data").value, $("#cada").value) } : null, grupo: $("#grupo").value.trim(), desc: $("#desc").value.trim(), qtd, valor: cent(numIn($("#valor").value)), obs: $("#obs").value.trim(), itens: usados.map(({ produtoId, nome, qtd, custoUn, chegouEm }) => ({ produtoId, nome, qtd, custoUn, ...(chegouEm ? { chegouEm } : {}) })) };
+        for (const i of usados) if (chegou) { semMarcacao(i); if (c?.chegou === false && !i.chegouEm) i.chegouEm = hoje(); } else if (c && c.chegou !== false) i.chegouEm = "";
+        const d = { data: $("#data").value, categoria: $("#cat").value, chegou: chegou || (usados.length > 0 && usados.every(i => i.chegouEm)), ...(chegou ? { situacao: "", nota: "" } : {}), recorrente: $("#rec").checked ? { cada: $("#cada").value, proxima: $("#prox").value || proximaData($("#data").value, $("#cada").value) } : null, grupo: $("#grupo").value.trim(), desc: $("#desc").value.trim(), qtd, valor: cent(numIn($("#valor").value)), obs: $("#obs").value.trim(), itens: usados.map(({ produtoId, nome, qtd, custoUn, chegouEm, situacao, nota }) => ({ produtoId, nome, qtd, custoUn, ...(chegouEm ? { chegouEm } : situacao ? { situacao, nota: nota || "" } : {}) })) };
         const entradas = usados.map((i, n) => d.chegou || i.chegouEm ? movCompra(cid, d.desc, i, n, i.chegouEm || d.data) : null).filter(Boolean);
         if (c) ops.push({ t: "upd", c: "compras", id: cid, d }, ...apagarMovs("compra", cid).filter(m => !entradas.some(x => x.id === m.id)));
         else ops.push({ t: "set", c: "compras", id: cid, d: { ...d, criado: Date.now() } });
@@ -531,10 +633,21 @@ export function criarGestao(k) {
         toast(d.chegou ? "Compra salva" : "Compra salva em Produtos a chegar"); trocarPara(`#/compras?m=${d.data.slice(0, 7)}`);
       } catch (e) { falha(e); if (btn) btn.disabled = false; }
     };
+    if (c) ligarDevolvidos(c);
     $("#excluir")?.addEventListener("click", () => confirmar("Excluir esta compra?", `${itens.length ? "A entrada no estoque também é desfeita. " : ""}${c.recorrente ? "O lembrete da próxima compra some junto. " : ""}Isso não pode ser desfeito.`, async () => {
       await gravar([{ t: "del", c: "compras", id: c.id }, ...apagarMovs("compra", c.id)]);
       toast("Compra excluída"); ir(`#/compras?m=${c.data.slice(0, 7)}`);
     }));
+  }
+
+  function telaCompraCancelada(c) {
+    $app.innerHTML = topo("Compra cancelada", `#/compras?m=${c.data.slice(0, 7)}`) + `<div class="card"><h2>${esc(c.desc)}</h2><span class="tag">Cancelada em ${dataBR(c.cancelada)}</span>
+      <div class="grade2" style="margin-top:10px"><div class="dado"><div class="r">Data da compra</div>${dataBR(c.data)}</div><div class="dado"><div class="r">Valor da compra</div><s>${reais(valorPago(c))}</s></div></div>
+      ${c.obs ? `<div class="dado"><div class="r">Observação</div><div class="longo">${esc(c.obs)}</div></div>` : ""}
+      <p class="peq mut">Tudo foi devolvido. Esta compra não conta no total do mês nem no lucro.</p></div>${cartaoDevolvidos(c)}
+      <button class="btn perigo" id="excluir" style="margin-top:14px">Excluir compra</button>` + nav("inicio");
+    ligarDevolvidos(c);
+    $("#excluir").onclick = () => confirmar("Excluir esta compra?", "O registro da devolução também some. Isso não pode ser desfeito.", async () => { await gravar([{ t: "del", c: "compras", id: c.id }]); toast("Compra excluída"); ir(`#/compras?m=${c.data.slice(0, 7)}`); });
   }
 
   /* ================= estoque ================= */
@@ -549,12 +662,12 @@ export function criarGestao(k) {
     });
     const linha = ({ p, e, em }) => `<a class="item ${em.length && e.saldo <= 0 ? "presa" : ""}" href="#/estoque/${p.id}"><div class="num">${e.saldo}</div><div class="meio"><div class="l1">${esc(p.nome)}</div><div class="l2">${esc([p.montagem ? "" : marcaDe(p), p.condicao].filter(Boolean).join(" · "))} · custo médio ${reais(e.medio)}</div>
       ${linhaPresa(em, e.saldo)}</div><b>${reais(e.total)}</b></a>`;
-    const vindo = aChegar().map(x => ({ ...x, p: porId("produtos", x.i.produtoId) }));
+    const prazo = devolviveis(), vindo = aChegar().map(x => ({ ...x, p: porId("produtos", x.i.produtoId) }));
     const dias = iso => { const n = Math.round((parseIso(hoje()) - parseIso(iso)) / 864e5); return n > 0 ? ` · há ${n} ${n > 1 ? "dias" : "dia"}` : ""; };
-    const linhaVindo = ({ c, i, n, p }) => `<div class="item" style="cursor:default"><div class="num">${valIn(i.qtd)}</div><a class="meio" href="#/compras/${c.id}" style="color:inherit;text-decoration:none"><div class="l1">${esc(p?.nome || i.nome)}</div><div class="l2">${p ? esc(marcaDe(p)) + " · " : ""}${reais(i.qtd * i.custoUn)}</div><div class="l2">Comprado em ${dataBR(c.data)}${dias(c.data)}</div></a><button class="btn peq pri" data-chegou="${c.id}" data-n="${n}">Chegou</button></div>`;
+    const linhaVindo = ({ c, i, n, p }) => `<div class="item" style="cursor:default"><div class="num">${valIn(i.qtd)}</div><a class="meio" href="#/compras/${c.id}" style="color:inherit;text-decoration:none"><div class="l1">${esc(p?.nome || i.nome)}</div><div class="l2">${p ? esc(marcaDe(p)) + " · " : ""}${reais(i.qtd * i.custoUn)}</div>${i.situacao ? `<div class="l2 no-pc">${SITUACOES[i.situacao]}${i.nota ? ": " + esc(i.nota) : ""}</div>` : ""}<div class="l2">Comprado em ${dataBR(c.data)}${dias(c.data)}</div></a><button class="btn peq pri" data-chegou="${c.id}" data-n="${n}">${i.situacao ? "Resolver" : "Chegou"}</button></div>`;
     const desenhar = () => {
       const t = semAcento(busca.trim()).split(/\s+/).filter(Boolean);
-      const v = vindo.filter(({ c, i, p }) => { const texto = semAcento([p?.nome || i.nome, p ? marcaDe(p) : "", c.desc].join(" ")); return t.every(x => texto.includes(x)); });
+      const v = vindo.filter(({ c, i, p }) => { const texto = semAcento([p?.nome || i.nome, p ? marcaDe(p) : "", c.desc, SITUACOES[i.situacao], i.nota].join(" ")); return t.every(x => texto.includes(x)); });
       $("#chegar").innerHTML = t.length && !v.length ? "" : dobra("est-chegar", "🚚 Produtos a chegar", v.length ? `${valIn(soma(v, x => x.i.qtd))} un. · ${reais(soma(v, x => x.i.qtd * x.i.custoUn))}` : "nenhum",
         v.length ? `<div class="lista">${listaLonga(v.map(linhaVindo), 10)}</div>` : `<p class="peq mut">Nada a caminho. Uma compra aparece aqui enquanto "O produto já chegou" não estiver marcado nela.</p>`, v.length > 0);
       // a peça que está dentro de outro produto aparece mesmo com saldo zero, marcada como bloqueada
@@ -573,11 +686,12 @@ export function criarGestao(k) {
       <input class="busca" id="busca" type="search" placeholder="Buscar peça, marca, categoria ou aparelho">
       <div class="chips">${[["com", "Em estoque"], ["zerados", "Zerados"], ["todos", "Todos"]].map(([i, n]) => `<button class="chip ${filtro === i ? "sel" : ""}" data-f="${i}">${n}</button>`).join("")}
         <button class="chip" id="tudo">Abrir / fechar tudo</button></div>
-      <div id="chegar"></div><div id="lista"></div>
+      <div id="chegar"></div>${prazo.length ? dobra("est-devolver", "↩️ Dentro do prazo de devolução", `${prazo.length}`, `<div class="lista" id="prazo">${listaLonga(prazo.map(linhaDevolver), 8)}</div>`) : ""}<div id="lista"></div>
       ${baixas.length ? dobra("est-baixas", "Baixas (garantia, defeito, perda)", reais(soma(baixas.filter(m => MOTIVOS.includes(m.motivo)), m => m.qtd * m.custoUn)), `<div class="lista">${listaLonga(baixas.map(m => `<a class="item" href="#/estoque/${m.produtoId}"><div class="num">−${m.qtd}</div><div class="meio"><div class="l1">${esc(porId("produtos", m.produtoId)?.nome || "Peça excluída")}</div><div class="l2">${dataBR(m.data)} · ${esc([m.motivo, m.obs].filter(Boolean).join(" · "))}</div></div><b>${reais(m.qtd * m.custoUn)}</b></a>`), 8)}</div>`) : ""}
       <button class="fab" data-ir="#/estoque/novo" aria-label="Nova peça">+</button>` + nav("estoque");
     $("#busca").oninput = e => { busca = e.target.value; desenhar(); };
     $app.querySelectorAll("[data-f]").forEach(b => b.onclick = () => { filtro = b.dataset.f; $app.querySelectorAll("[data-f]").forEach(x => x.classList.toggle("sel", x === b)); desenhar(); });
+    if ($("#prazo")) $("#prazo").onclick = aoTocarDevolver;
     $("#chegar").onclick = e => { const b = e.target.closest("[data-chegou]"), c = b && porId("compras", b.dataset.chegou); if (c) modalChegada(c, +b.dataset.n); };
     $("#tudo").onclick = () => { const l = [...$app.querySelectorAll("#lista details")], abrir = !l.some(d => d.open); l.forEach(d => { d.open = abrir; }); };
     desenhar();
@@ -616,12 +730,12 @@ export function criarGestao(k) {
   function telaProduto(id) {
     const p = porId("produtos", id);
     if (!p) { $app.innerHTML = topo("Peça", "#/estoque") + `<div class="vazio">Peça não encontrada.</div>` + nav("estoque"); return; }
-    const e = est(id), sep = separadas(id), vem = qtdAChegar(id), movs = D.movs.filter(m => m.produtoId === id).sort((a, b) => b.data.localeCompare(a.data) || (b.criado || 0) - (a.criado || 0));
+    const e = est(id), sep = separadas(id), vem = qtdAChegar(id, false), volta = qtdAChegar(id, true), prazo = devolviveis().filter(x => x.i.produtoId === id), movs = D.movs.filter(m => m.produtoId === id).sort((a, b) => b.data.localeCompare(a.data) || (b.criado || 0) - (a.criado || 0));
     const link = m => m.origem === "venda" ? `#/vendas/${m.origemId}` : m.origem === "compra" ? `#/compras/${m.origemId}` : m.origem === "os" ? `#/os/${m.origemId}` : ehLigacao(m) && porId("produtos", m.origemId) ? `#/estoque/${m.origemId}` : "";
     const em = vinculos().get(id) || [], pecas = pecasDentro(p);
     const podeDesmontar = p.montagem && e.saldo > 0 && !movs.some(m => m.tipo === "saida");
     $app.innerHTML = topo(esc(p.nome), "#/estoque") + `<div class="card"><h2>${esc(p.nome)}</h2>
-      <div class="grade2"><div class="dado"><div class="r">Em estoque</div><span class="total">${em.length ? disponiveis(e.saldo) : `${e.saldo} un.`}</span>${em.length ? `<div class="peq no-pc">🔒 ${nPresas(em)} ${nPresas(em) > 1 ? "vinculadas" : "vinculada"}</div>` : ""}${sep ? `<div class="peq mut">${sep} separada(s) para OS aprovada</div>` : ""}${vem ? `<div class="peq mut">🚚 ${valIn(vem)} a chegar</div>` : ""}</div>
+      <div class="grade2"><div class="dado"><div class="r">Em estoque</div><span class="total">${em.length ? disponiveis(e.saldo) : `${e.saldo} un.`}</span>${em.length ? `<div class="peq no-pc">🔒 ${nPresas(em)} ${nPresas(em) > 1 ? "vinculadas" : "vinculada"}</div>` : ""}${sep ? `<div class="peq mut">${sep} separada(s) para OS aprovada</div>` : ""}${vem ? `<div class="peq mut">🚚 ${valIn(vem)} a chegar</div>` : ""}${volta ? `<div class="peq mut">↩️ ${valIn(volta)} para devolver</div>` : ""}</div>
         <div class="dado"><div class="r">Custo médio · valor total</div><b>${reais(e.medio)}</b> · ${reais(e.total)}</div>
         <div class="dado"><div class="r">${p.montagem ? "" : "Marca · "}Categoria · condição</div>${p.montagem ? "" : esc(marcaDe(p)) + " · "}${esc(categoriaDe(p))} · ${esc(p.condicao || "-")}</div><div class="dado"><div class="r">Entraram / saíram</div>${e.ent} / ${e.sai}</div></div>
       ${em.length ? `<div class="dado"><div class="r">🔒 Vinculada: está dentro de</div>${em.map(x => `🔗 ${x.qtd} un. em <a href="#/estoque/${x.dono.id}">${esc(x.dono.nome)}</a>`).join("<br>")}</div>` : ""}
@@ -629,10 +743,12 @@ export function criarGestao(k) {
       <div class="acoes"><button class="btn ok" data-mov="entrada">+ Entrada</button><button class="btn" data-mov="saida" ${e.saldo > 0 ? "" : "disabled"}>− Dar baixa</button>${e.saldo > 0 ? `<button class="btn" id="vincA">Colocar em outro produto</button><button class="btn" id="vincDe">Adicionar peça neste</button>` : ""}<a class="btn" href="#/estoque/${id}/editar">Editar</a>
         ${podeDesmontar ? `<button class="btn" id="desmontar">Desmontar PC</button>` : ""}</div></div>
       ${pecas.length ? dobra("pc-" + id, `Peças dentro dele (${pecas.length})`, "", `<div class="lista">${pecas.map(m => { const x = porId("produtos", m.produtoId); return `<a class="item" href="#/estoque/${m.produtoId}"><div class="num">${m.qtd}</div><div class="meio"><div class="l1">${esc(x?.nome || "Peça excluída")}</div><div class="l2">${x ? esc(categoriaDe(x)) : ""}</div></div>${m.origem === "vinculo" && e.saldo > 0 ? `<button class="btn peq" data-tirar="${m.par}">Retirar</button>` : ""}</a>`; }).join("")}</div>`, true) : ""}
+      ${prazo.length ? `<h3>Dentro do prazo de devolução</h3><div class="lista" id="prazo" style="margin-bottom:14px">${prazo.map(linhaDevolver).join("")}</div>` : ""}
       <h3>Movimentações (${movs.length})</h3><div class="lista">${listaLonga(movs.map(m => { const h = link(m); return `<${h ? `a href="${h}"` : "div"} class="item" style="${h ? "" : "cursor:default"}"><span class="tag ${m.tipo === "entrada" ? "st-pronto" : m.tipo === "custo" ? "" : "st-peca"}">${m.tipo === "custo" ? "🔗" : (m.tipo === "entrada" ? "+" : "−") + m.qtd}</span>
         <div class="meio"><div class="l1">${dataBR(m.data)}${m.tipo === "entrada" ? " · " + reais(m.valorUn) + " cada" : ""}</div><div class="l2">${esc([m.motivo, m.obs].filter(Boolean).join(" · ") || (m.tipo === "entrada" ? "Entrada" : "Saída"))}</div></div>
         ${["manual", "planilha"].includes(m.origem) ? `<button class="btn peq perigo" data-del="${m.id}" aria-label="Apagar movimentação">✕</button>` : ""}</${h ? "a" : "div"}>`; }), 8) || `<div class="vazio">Nenhuma movimentação.</div>`}</div>
-      ${movs.length || vem ? "" : `<button class="btn perigo" id="excluir" style="margin-top:14px">Excluir peça</button>`}` + nav("estoque");
+      ${movs.length || vem || volta ? "" : `<button class="btn perigo" id="excluir" style="margin-top:14px">Excluir peça</button>`}` + nav("estoque");
+    if ($("#prazo")) $("#prazo").onclick = aoTocarDevolver;
     $app.querySelectorAll("[data-mov]").forEach(b => b.onclick = () => {
       const entrada = b.dataset.mov === "entrada";
       modal(`<h2>${entrada ? "Entrada no estoque" : "Dar baixa no estoque"}</h2>${entrada ? "" : `<label for="mot">Motivo</label><select id="mot">${[...MOTIVOS, OUTRO_MOTIVO].map(x => `<option>${x}</option>`).join("")}</select>`}<div class="grade2"><div><label for="q">Quantidade${entrada ? "" : ` (tem ${e.saldo})`}</label>${campoQtd(`id="q"`, 1, { max: entrada ? "" : e.saldo })}</div>

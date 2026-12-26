@@ -757,6 +757,26 @@ export function criarGestao(k) {
       } catch (e) { falha(e); if (btn) btn.disabled = false; }
     };
   }
+  /* correção de contagem: vira uma movimentação sem motivo (não mexe no lucro) e mantém o custo médio */
+  function modalAjuste(p) {
+    const e = est(p.id), presas = nPresas(vinculos().get(p.id) || []), semCusto = !e.medio;
+    modal(`<h2>Ajustar quantidade</h2><p><b>${esc(p.nome)}</b><br>O app mostra ${valIn(e.saldo)} em estoque.</p>
+      <div class="grade2"><div><label for="q">Quantidade certa</label>${campoQtd(`id="q"`, valIn(Math.max(0, e.saldo)), { min: 0 })}</div>
+        ${semCusto ? `<div><label for="vu">Custo por unidade (opcional)</label><input id="vu" inputmode="decimal" placeholder="0,00"></div>` : ""}</div>
+      <p class="peq mut">${presas ? `Conte só as que estão soltas. ${valIn(presas)} ${presas > 1 ? "vinculadas" : "vinculada"} a outro produto não ${presas > 1 ? "entram" : "entra"} nesta conta. ` : ""}É só uma correção: não conta como compra nem venda e não muda o lucro. Se a peça quebrou ou se perdeu, use Dar baixa.</p>
+      <div class="acoes"><button class="btn pri" id="ok">Salvar</button><button class="btn" data-fechar>Cancelar</button></div>`, m => {
+      m.querySelector("#ok").onclick = async ev => {
+        const txt = m.querySelector("#q").value.trim(), q = numIn(txt), agora = est(p.id), dif = Math.round((q - agora.saldo) * 1000) / 1000;
+        if (!/\d/.test(txt) || q < 0) return toast("Coloque a quantidade certa");
+        if (!dif) return toast("A quantidade já é essa");
+        ev.target.disabled = true;
+        try {
+          await gravar([novoMov(novoId("movs"), { data: hoje(), tipo: dif > 0 ? "entrada" : "saida", produtoId: p.id, qtd: Math.abs(dif), valorUn: dif > 0 ? agora.medio || numIn(m.querySelector("#vu")?.value || "") : 0, obs: `Ajuste de contagem: de ${valIn(agora.saldo)} para ${valIn(q)}` })]);
+          fecharModal(); toast("Quantidade ajustada");
+        } catch (x) { ev.target.disabled = false; falha(x); }
+      };
+    });
+  }
   function telaProduto(id) {
     const p = porId("produtos", id);
     if (!p) { $app.innerHTML = topo("Peça", "#/estoque") + `<div class="vazio">Peça não encontrada.</div>` + nav("estoque"); return; }
@@ -770,7 +790,7 @@ export function criarGestao(k) {
         <div class="dado"><div class="r">${p.montagem ? "" : "Marca · "}Categoria · condição</div>${p.montagem ? "" : esc(marcaDe(p)) + " · "}${esc(categoriaDe(p))} · ${esc(p.condicao || "-")}</div><div class="dado"><div class="r">Entraram / saíram</div>${e.ent} / ${e.sai}</div></div>
       ${em.length ? `<div class="dado"><div class="r">🔒 Vinculada: está dentro de</div>${em.map(x => `🔗 ${x.qtd} un. em <a href="#/estoque/${x.dono.id}">${esc(x.dono.nome)}</a>`).join("<br>")}</div>` : ""}
       ${p.obs && !pecas.length ? `<div class="dado"><div class="r">Observação</div><div class="longo">${esc(p.obs)}</div></div>` : ""}
-      <div class="acoes">${e.saldo > 0 ? `<button class="btn pri" id="vender">Vender</button>` : ""}<button class="btn ok" data-mov="entrada">+ Entrada</button><button class="btn" data-mov="saida" ${e.saldo > 0 ? "" : "disabled"}>− Dar baixa</button>${e.saldo > 0 ? `<button class="btn" id="vincA">Colocar em outro produto</button><button class="btn" id="vincDe">Adicionar peça neste</button>` : ""}<a class="btn" href="#/estoque/${id}/editar">Editar</a>
+      <div class="acoes">${e.saldo > 0 ? `<button class="btn pri" id="vender">Vender</button>` : ""}<button class="btn" id="ajustar">Ajustar quantidade</button><button class="btn ok" data-mov="entrada">+ Entrada</button><button class="btn" data-mov="saida" ${e.saldo > 0 ? "" : "disabled"}>− Dar baixa</button>${e.saldo > 0 ? `<button class="btn" id="vincA">Colocar em outro produto</button><button class="btn" id="vincDe">Adicionar peça neste</button>` : ""}<a class="btn" href="#/estoque/${id}/editar">Editar</a>
         ${podeDesmontar ? `<button class="btn" id="desmontar">Desmontar PC</button>` : ""}</div></div>
       ${pecas.length ? dobra("pc-" + id, `Peças dentro dele (${pecas.length})`, "", `<div class="lista">${pecas.map(m => { const x = porId("produtos", m.produtoId); return `<a class="item" href="#/estoque/${m.produtoId}"><div class="num">${m.qtd}</div><div class="meio"><div class="l1">${esc(x?.nome || "Peça excluída")}</div><div class="l2">${x ? esc(categoriaDe(x)) : ""}</div></div>${m.origem === "vinculo" && e.saldo > 0 ? `<button class="btn peq" data-tirar="${m.par}">Retirar</button>` : ""}</a>`; }).join("")}</div>`, true) : ""}
       ${prazo.length ? `<h3>Dentro do prazo de devolução</h3><div class="lista" id="prazo" style="margin-bottom:14px">${prazo.map(linhaDevolver).join("")}</div>` : ""}
@@ -779,6 +799,7 @@ export function criarGestao(k) {
         ${["manual", "planilha"].includes(m.origem) ? `<button class="btn peq perigo" data-del="${m.id}" aria-label="Apagar movimentação">✕</button>` : ""}</${h ? "a" : "div"}>`; }), 8) || `<div class="vazio">Nenhuma movimentação.</div>`}</div>
       ${movs.length || vem || volta ? "" : `<button class="btn perigo" id="excluir" style="margin-top:14px">Excluir peça</button>`}` + nav("estoque");
     if ($("#prazo")) $("#prazo").onclick = aoTocarDevolver;
+    $("#ajustar").onclick = () => modalAjuste(p);
     if ($("#vender")) $("#vender").onclick = () => { rascunho = { itens: [{ produtoId: id, nome: nomeCompleto(p), qtd: 1, custoUn: cent(e.medio) }], custo: cent(e.medio) }; ir("#/vendas/nova"); };
     $app.querySelectorAll("[data-mov]").forEach(b => b.onclick = () => {
       const entrada = b.dataset.mov === "entrada";

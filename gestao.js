@@ -973,7 +973,7 @@ export function criarGestao(k) {
       ${perto.length ? `<h3>Para receber (vencidas e próximos 7 dias)</h3><div class="lista" style="margin-bottom:14px">${perto.map(itemConta).join("")}</div>` : ""}`;
   }
   function telaMais() {
-    const it = [["receber", "💰", "Contas a receber", `Faltam ${reais(soma(D.contas, aberto) + soma(osSemConta(), o => k.calc(o).total))}`], ["lucro", "📈", "Lucro", "Por mês e por categoria"], ["clientes", "👥", "Clientes", `${k.clientes().length} cadastrados`], ["montar", "🖥️", "Montar PC", "Calcular custo e preço"], ["importar", "📥", "Importar planilhas", "Vendas, compras, estoque e dívidas"], ["ajustes", "⚙️", "Ajustes", "Preços, textos, cópia de segurança"]];
+    const it = [["receber", "💰", "Contas a receber", `Faltam ${reais(soma(D.contas, aberto) + soma(osSemConta(), o => k.calc(o).total))}`], ["lucro", "📈", "Lucro", "Por mês e por categoria"], ["clientes", "👥", "Clientes", `${k.clientes().length} cadastrados`], ["diagnostico", "🩺", "Guia de diagnóstico", "Causas prováveis e panic full"], ["montar", "🖥️", "Montar PC", "Calcular custo e preço"], ["importar", "📥", "Importar planilhas", "Vendas, compras, estoque e dívidas"], ["ajustes", "⚙️", "Ajustes", "Preços, textos, cópia de segurança"]];
     $app.innerHTML = topo("Mais") + `<div class="lista">${it.map(([r, i, t, s]) => `<a class="item" href="#/${r}"><span style="font-size:24px">${i}</span><div class="meio"><div class="l1">${t}</div><div class="l2">${s}</div></div></a>`).join("")}</div>` + nav("mais");
   }
 

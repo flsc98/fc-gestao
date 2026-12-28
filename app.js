@@ -9,9 +9,10 @@ import {
   getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult, onAuthStateChanged, signOut
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import { firebaseConfig, EMPRESA, DONOS } from "./firebase-config.js?v=1.0";
-import { criarGestao } from "./gestao.js?v=2.11";
+import { criarGestao } from "./gestao.js?v=2.12";
+import { criarDiagnostico } from "./diagnostico.js?v=2.12";
 
-const VERSAO = "2.11";
+const VERSAO = "2.12";
 const LOGO = `<img class="logo-img" src="imagens/logo.png" width="1152" height="266" alt="FC TECH">`;
 const LOGO_TOPO = `<img class="logo-topo" src="imagens/logo-topo.png" width="578" height="96" alt="FC TECH">`;
 const VAZIO_IMG = `<img class="vazio-img" src="imagens/lista-vazia.png" width="606" height="391" alt="">`;
@@ -144,6 +145,12 @@ const gestao = configurado ? criarGestao({
   ir: h => ir(h), trocarPara: h => trocarPara(h), rota, dobra, listaLonga, campoQtd, linkWa, primeiroNome, numOS, aparelho, calc, VAZIO_IMG, PAGAMENTOS, base, db, fb: { collection, doc, writeBatch },
   cliPorId: id => cliPorId(id), cfg: () => cfg, oss: () => oss, clientes: () => clientes, editando: v => { editando = v; }
 }) : null;
+
+// guia de diagnóstico e leitura do panic full (diagnostico.js)
+const guia = criarDiagnostico({
+  $app, topo, esc, dobra, toast, modal, fecharModal: () => fecharModal(), falha: e => falha(e), ir: h => ir(h), numOS, aparelho, TIPOS,
+  osPorId: id => osPorId(id), salvarOS: (id, d) => salvarOS(id, d), editando: v => { editando = v; }
+});
 
 const cliPorId = id => clientes.find(c => c.id === id);
 const osPorId = id => oss.find(o => o.id === id);
@@ -311,6 +318,7 @@ function render() {
   if (a === "os" && b === "nova") return telaFormOS(null, q);
   if (a === "os" && b && c === "editar") return telaFormOS(b, q);
   if (a === "os" && b && c === "orcamento") return telaOrcamento(b);
+  if (a === "os" && b && c === "diagnostico") return guia.telaDaOS(b);
   if (a === "os" && b) return telaOS(b);
   if (a === "os") return telaListaOS(q);
   if (a === "clientes" && b === "novo") return telaFormCliente(null);
@@ -318,6 +326,7 @@ function render() {
   if (a === "clientes" && b) return telaCliente(b);
   if (a === "clientes") return telaClientes();
   if (a === "ajustes") return telaAjustes();
+  if (a === "diagnostico") return guia.telaAvulsa();
   if (gestao.abrir(p, q)) return;
   return telaInicio();
 }
@@ -592,6 +601,8 @@ function telaOS(id) {
     <div class="card"><h3>Status</h3>
       <div class="chips" style="flex-wrap:wrap">${STATUS.map(s => `<button class="chip ${os.status === s.id ? "sel" : ""}" data-st="${s.id}">${esc(s.nome)}</button>`).join("")}</div>
     </div>
+
+    ${guia.cartao(os)}
 
     <div class="card"><div class="entre"><h3 style="margin:0">Orçamento</h3>
       ${o.situacao === "aprovado" ? `<span class="tag st-pronto">Aprovado</span>` : o.situacao === "recusado" ? `<span class="tag st-peca">Recusado</span>` : `<span class="tag">Pendente</span>`}</div>

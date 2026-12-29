@@ -61,7 +61,7 @@ export function criarGestao(k) {
     const presente = (id, vistos = []) => donos.has(id) && !vistos.includes(id) && (est(id).saldo > 0 || ligs.some(m => m.produtoId === id && presente(m.origemId, [...vistos, id])));
     for (const m of ligs) {
       const dono = donos.get(m.origemId);
-      if (dono && presente(dono.id) && (m.origem === "vinculo" || dono.vinculado !== false)) v.set(m.produtoId, [...(v.get(m.produtoId) || []), { dono, qtd: m.qtd }]);
+      if (dono && presente(dono.id) && (m.origem === "vinculo" || dono.vinculado !== false)) v.set(m.produtoId, [...(v.get(m.produtoId) || []), { dono, qtd: m.qtd, mov: m }]);
     }
     return v;
   }
@@ -80,7 +80,7 @@ export function criarGestao(k) {
     if (peca.id === dono.id) return toast("Escolha outro produto");
     modal(`<h2>Vincular peça</h2><p><b>${esc(peca.nome)}</b><br>vai para dentro de<br><b>${esc(dono.nome)}</b></p>
       <div class="grade2"><div><label for="q">Quantidade (tem ${livre})</label>${campoQtd(`id="q"`, 1, { max: livre })}</div><div><label for="d">Data</label><input id="d" type="date" value="${hoje()}"></div></div>
-      <p class="peq mut">A peça sai do saldo e o custo dela passa para o custo do produto. Dá para retirar depois.</p>
+      <p class="peq mut">A peça sai do saldo e o custo dela passa para o custo do produto. Dá para desvincular depois.</p>
       <div class="acoes"><button class="btn pri" id="ok">Vincular</button><button class="btn" data-fechar>Cancelar</button></div>`, m => {
       m.querySelector("#ok").onclick = async ev => {
         const q = numIn(m.querySelector("#q").value);
@@ -259,6 +259,37 @@ export function criarGestao(k) {
           else await gravar(opsChegada(c, i ? [[n, q], ...(v === "ok" && el("#outras")?.checked ? outras.map(x => [x.n, x.i.qtd]) : [])] : [], data, v === "incompleto" ? { nota } : null));
           fecharModal(); toast(v === "devolver" ? "Marcado para devolver" : v === "incompleto" ? "Marcado como incompleto" : v === "normal" ? "Marcação retirada" : i || estocar ? "Entrou no estoque" : "Marcado como entregue");
         } catch (x) { ev.target.disabled = false; falha(x); }
+      };
+    });
+  }
+  /* desvincular: q unidades voltam para o saldo da peça e o custo delas sai do produto. Vale para peça vinculada e para peça de PC montado */
+  function opsDesvincular(m, q) {
+    const resto = Math.round((m.qtd - q) * 1000) / 1000, peca = porId("produtos", m.produtoId), dono = porId("produtos", m.origemId);
+    const ops = [resto > 0 ? { t: "upd", c: "movs", id: m.id, d: { qtd: resto } } : { t: "del", c: "movs", id: m.id }];
+    if (m.origem === "vinculo") {
+      const c = D.movs.find(x => x.tipo === "custo" && x.par === m.par);
+      if (c) ops.push(resto > 0 ? { t: "upd", c: "movs", id: c.id, d: { valorUn: c.valorUn * resto / m.qtd } } : { t: "del", c: "movs", id: c.id });
+      return ops;
+    }
+    const pc = D.movs.find(x => x.origem === "montagem" && x.tipo === "entrada" && x.origemId === m.origemId);
+    if (pc) ops.push({ t: "upd", c: "movs", id: pc.id, d: { valorUn: Math.max(0, cent(pc.valorUn - q * (m.custoUn ?? est(m.produtoId).medio) / (pc.qtd || 1))) } });
+    if (dono?.obs && peca) { // a lista de peças escrita na observação do PC acompanha
+      const nomes = [peca.nome, nomeCompleto(peca)], l = dono.obs.split("; "), n = l.findIndex(x => nomes.some(y => x === `${m.qtd}x ${y}`));
+      if (n >= 0) { if (resto > 0) l[n] = l[n].replace(/^[\d.]+x/, `${resto}x`); else l.splice(n, 1); ops.push({ t: "upd", c: "produtos", id: dono.id, d: { obs: l.join("; ") } }); }
+    }
+    return ops;
+  }
+  function modalDesvincular(m) {
+    const peca = porId("produtos", m.produtoId), dono = porId("produtos", m.origemId);
+    modal(`<h2>Desvincular peça</h2><p><b>${esc(peca?.nome || "Peça excluída")}</b><br>sai de<br><b>${esc(dono?.nome || "")}</b></p>
+      ${m.qtd > 1 ? `<label for="q">Quantidade (tem ${valIn(m.qtd)} dentro)</label>${campoQtd(`id="q"`, valIn(m.qtd), { max: m.qtd })}` : ""}
+      <p class="peq mut">A peça volta a ficar disponível no estoque e o custo dela sai ${m.origem === "montagem" ? "do PC" : "do produto"}.</p>
+      <div class="acoes"><button class="btn pri" id="ok">Desvincular</button><button class="btn" data-fechar>Cancelar</button></div>`, el => {
+      el.querySelector("#ok").onclick = async ev => {
+        const q = m.qtd > 1 ? numIn(el.querySelector("#q").value) : m.qtd;
+        if (q <= 0) return toast("Coloque a quantidade"); if (q > m.qtd) return toast(`Só tem ${valIn(m.qtd)} dentro`);
+        ev.target.disabled = true;
+        try { await gravar(opsDesvincular(m, q)); fecharModal(); toast("Peça desvinculada"); } catch (x) { ev.target.disabled = false; falha(x); }
       };
     });
   }
@@ -831,11 +862,11 @@ export function criarGestao(k) {
       <div class="grade2"><div class="dado"><div class="r">Em estoque</div><span class="total">${em.length ? disponiveis(e.saldo) : `${e.saldo} un.`}</span>${em.length ? `<div class="peq no-pc">🔒 ${nPresas(em)} ${nPresas(em) > 1 ? "vinculadas" : "vinculada"}</div>` : ""}${sep ? `<div class="peq mut">${sep} separada(s) para OS aprovada</div>` : ""}${vem ? `<div class="peq mut">🚚 ${valIn(vem)} a chegar</div>` : ""}${volta ? `<div class="peq mut">↩️ ${valIn(volta)} para devolver</div>` : ""}</div>
         <div class="dado"><div class="r">Custo médio · valor total</div><b>${reais(e.medio)}</b> · ${reais(e.total)}</div>
         <div class="dado"><div class="r">${p.montagem ? "" : "Marca · "}Categoria · condição</div>${p.montagem ? "" : esc(marcaDe(p)) + " · "}${esc(categoriaDe(p))} · ${esc(p.condicao || "-")}</div><div class="dado"><div class="r">Entraram / saíram</div>${e.ent} / ${e.sai}</div></div>
-      ${em.length ? `<div class="dado"><div class="r">🔒 Vinculada: está dentro de</div>${em.map(x => `🔗 ${x.qtd} un. em <a href="#/estoque/${x.dono.id}">${esc(x.dono.nome)}</a>`).join("<br>")}</div>` : ""}
+      ${em.length ? `<div class="dado"><div class="r">🔒 Vinculada: está dentro de</div>${em.map(x => `<div class="entre" style="margin-top:6px"><span>🔗 ${x.qtd} un. em <a href="#/estoque/${x.dono.id}">${esc(x.dono.nome)}</a>${est(x.dono.id).saldo > 0 ? "" : `<div class="peq mut">Desvincule antes este produto do outro em que ele está.</div>`}</span>${est(x.dono.id).saldo > 0 ? `<button class="btn peq" data-desvincular="${x.mov.id}">Desvincular</button>` : ""}</div>`).join("")}</div>` : ""}
       ${p.obs && !pecas.length ? `<div class="dado"><div class="r">Observação</div><div class="longo">${esc(p.obs)}</div></div>` : ""}
       <div class="acoes">${e.saldo > 0 ? `<button class="btn pri" id="vender">Vender</button>` : ""}<button class="btn" id="ajustar">Ajustar quantidade</button><button class="btn ok" data-mov="entrada">+ Entrada</button><button class="btn" data-mov="saida" ${e.saldo > 0 ? "" : "disabled"}>− Dar baixa</button>${e.saldo > 0 ? `<button class="btn" id="vincA">Colocar em outro produto</button><button class="btn" id="vincDe">Adicionar peça neste</button>` : ""}<a class="btn" href="#/estoque/${id}/editar">Editar</a>
         ${podeDesmontar ? `<button class="btn" id="desmontar">Desmontar PC</button>` : ""}</div></div>
-      ${pecas.length ? dobra("pc-" + id, `Peças dentro dele (${pecas.length})`, "", `<div class="lista">${pecas.map(m => { const x = porId("produtos", m.produtoId); return `<a class="item" href="#/estoque/${m.produtoId}"><div class="num">${m.qtd}</div><div class="meio"><div class="l1">${esc(x?.nome || "Peça excluída")}</div><div class="l2">${x ? esc(categoriaDe(x)) : ""}</div></div>${m.origem === "vinculo" && e.saldo > 0 ? `<button class="btn peq" data-tirar="${m.par}">Retirar</button>` : ""}</a>`; }).join("")}</div>`, true) : ""}
+      ${pecas.length ? dobra("pc-" + id, `Peças dentro dele (${pecas.length})`, "", `<div class="lista">${pecas.map(m => { const x = porId("produtos", m.produtoId); return `<a class="item" href="#/estoque/${m.produtoId}"><div class="num">${m.qtd}</div><div class="meio"><div class="l1">${esc(x?.nome || "Peça excluída")}</div><div class="l2">${x ? esc(categoriaDe(x)) : ""}</div></div>${e.saldo > 0 ? `<button class="btn peq" data-desvincular="${m.id}">Desvincular</button>` : ""}</a>`; }).join("")}</div>`, true) : ""}
       ${prazo.length ? `<h3>Dentro do prazo de devolução</h3><div class="lista" id="prazo" style="margin-bottom:14px">${prazo.map(linhaDevolver).join("")}</div>` : ""}
       <h3>Movimentações (${movs.length})</h3><div class="lista">${listaLonga(movs.map(m => { const h = link(m); return `<${h ? `a href="${h}"` : "div"} class="item" style="${h ? "" : "cursor:default"}"><span class="tag ${m.tipo === "entrada" ? "st-pronto" : m.tipo === "custo" ? "" : "st-peca"}">${m.tipo === "custo" ? "🔗" : (m.tipo === "entrada" ? "+" : "−") + m.qtd}</span>
         <div class="meio"><div class="l1">${dataBR(m.data)}${m.tipo === "entrada" ? " · " + reais(m.valorUn) + " cada" : ""}</div><div class="l2">${esc([m.motivo, m.obs].filter(Boolean).join(" · ") || (m.tipo === "entrada" ? "Entrada" : "Saída"))}</div></div>
@@ -865,7 +896,7 @@ export function criarGestao(k) {
     $app.querySelectorAll("[data-del]").forEach(b => b.onclick = () => confirmar("Apagar esta movimentação?", "O saldo da peça é recalculado.", () => gravar([{ t: "del", c: "movs", id: b.dataset.del }]), "Apagar"));
     $("#vincA")?.addEventListener("click", () => escolherPeca(x => modalVincular(p, x), { titulo: "Colocar em qual produto?", fora: id }));
     $("#vincDe")?.addEventListener("click", () => escolherPeca(x => modalVincular(x, p), { titulo: "Qual peça vai neste produto?", fora: id }));
-    $app.querySelectorAll("[data-tirar]").forEach(b => b.onclick = ev => { ev.preventDefault(); confirmar("Retirar esta peça?", "Ela volta para o estoque e o custo sai deste produto.", () => gravar(D.movs.filter(m => m.origem === "vinculo" && m.par === b.dataset.tirar).map(m => ({ t: "del", c: "movs", id: m.id }))), "Retirar"); });
+    $app.querySelectorAll("[data-desvincular]").forEach(b => b.onclick = ev => { ev.preventDefault(); const m = porId("movs", b.dataset.desvincular); if (m) modalDesvincular(m); });
     $("#desmontar")?.addEventListener("click", () => confirmar("Desmontar este PC?", "As peças voltam para o estoque e o PC sai da lista.", async () => {
       await gravar([...apagarMovs("montagem", id), ...apagarMovs("vinculo", id), { t: "del", c: "produtos", id }]); toast("PC desmontado"); ir("#/estoque");
     }, "Desmontar"));
@@ -1021,7 +1052,7 @@ export function criarGestao(k) {
       try {
         const id = novoId("produtos"), o = { data: hoje(), origem: "montagem", origemId: id };
         await gravar([{ t: "set", c: "produtos", id, d: { nome, condicao: "Montado", categoria: "PCs montados", montagem: true, vinculado: $("#vinc").checked, obs: l.map(i => `${i.qtd}x ${i.nome}`).join("; "), criado: Date.now() } },
-          ...l.map((i, n) => novoMov(`mont_${id}_${n}`, { ...o, tipo: "saida", produtoId: i.produtoId, qtd: i.qtd, obs: `Montagem: ${nome}` })),
+          ...l.map((i, n) => novoMov(`mont_${id}_${n}`, { ...o, tipo: "saida", produtoId: i.produtoId, qtd: i.qtd, custoUn: i.custoUn, obs: `Montagem: ${nome}` })),
           novoMov(`mont_${id}_pc`, { ...o, tipo: "entrada", produtoId: id, qtd: 1, valorUn: custoPecas(l), obs: "PC montado" })]);
         toast("PC guardado no estoque"); trocarPara(`#/estoque/${id}`);
       } catch (x) { e.target.disabled = false; falha(x); }

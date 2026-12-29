@@ -9,10 +9,10 @@ import {
   getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult, onAuthStateChanged, signOut
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import { firebaseConfig, EMPRESA, DONOS } from "./firebase-config.js?v=1.0";
-import { criarGestao } from "./gestao.js?v=2.13";
+import { criarGestao } from "./gestao.js?v=2.14";
 import { criarDiagnostico } from "./diagnostico.js?v=2.12";
 
-const VERSAO = "2.13";
+const VERSAO = "2.14";
 const LOGO = `<img class="logo-img" src="imagens/logo.png" width="1152" height="266" alt="FC TECH">`;
 const LOGO_TOPO = `<img class="logo-topo" src="imagens/logo-topo.png" width="578" height="96" alt="FC TECH">`;
 const VAZIO_IMG = `<img class="vazio-img" src="imagens/lista-vazia.png" width="606" height="391" alt="">`;
@@ -378,6 +378,8 @@ function ouvir() {
     if (c === "movs") gestao.recalcular();
     carregado[c] = true; redesenhar();
   }, erro));
+  // inventários: se não carregarem, o resto do app continua funcionando
+  parar.push(onSnapshot(collection(base, "inventarios"), s => { gestao.D.inventarios = s.docs.map(d => ({ id: d.id, ...d.data() })); redesenhar(); }, e => console.warn("inventarios", e)));
 }
 
 /* ================= início ================= */

@@ -11,7 +11,7 @@ const COLECOES = ["vendas", "compras", "produtos", "movs", "contas"];
 
 export function criarGestao(k) {
   const { $app, topo, nav, esc, reais, numIn, valIn, dataBR, hoje, parseIso, isoDe, semAcento, soDig, fmtFone, limpo, toast, falha, modal, fecharModal, ir, trocarPara, rota, dobra, listaLonga, campoQtd, fb, base, db } = k;
-  const D = { vendas: [], compras: [], produtos: [], movs: [], contas: [] };
+  const D = { vendas: [], compras: [], produtos: [], movs: [], contas: [], inventarios: [] };
   const $ = s => $app.querySelector(s);
   const col = n => fb.collection(base, n);
   const novoId = n => fb.doc(col(n)).id;
@@ -755,7 +755,7 @@ export function criarGestao(k) {
     $app.innerHTML = topo("Estoque") + `
       <div class="card"><div class="entre"><div><div class="mut peq">Valor parado no estoque</div><span class="total">${reais(soma(linhas, x => x.e.total))}</span></div>
         <div style="text-align:right"><div class="mut peq">Unidades</div><span class="total">${soma(linhas, x => x.e.saldo)}</span></div></div>
-        <div class="acoes"><a class="btn pri" href="#/montar">Montar PC (calcular custo)</a></div></div>
+        <div class="acoes"><a class="btn pri" href="#/montar">Montar PC (calcular custo)</a></div>${linhaInventario()}</div>
       <input class="busca" id="busca" type="search" placeholder="Buscar peça, marca, categoria ou aparelho">
       <div class="chips">${[["com", "Em estoque"], ["zerados", "Zerados"], ["todos", "Todos"]].map(([i, n]) => `<button class="chip ${filtro === i ? "sel" : ""}" data-f="${i}">${n}</button>`).join("")}
         <button class="chip" id="tudo">Abrir / fechar tudo</button></div>
@@ -870,6 +870,117 @@ export function criarGestao(k) {
       await gravar([...apagarMovs("montagem", id), ...apagarMovs("vinculo", id), { t: "del", c: "produtos", id }]); toast("PC desmontado"); ir("#/estoque");
     }, "Desmontar"));
     $("#excluir")?.addEventListener("click", () => confirmar("Excluir esta peça?", p.nome, async () => { await gravar([{ t: "del", c: "produtos", id }]); ir("#/estoque"); }));
+  }
+
+  /* ================= inventário =================
+     inventarios: { aberto, inicio, contagem: { [produtoId]: { q: contado, app: saldo no app na hora } } } enquanto conta;
+     ao concluir: { aberto: false, data, conferidos, total, ajustes: [{ produtoId, nome, de, para }] }.
+     O ajuste é a diferença (q − app), então venda ou compra feita no meio da contagem não atrapalha. */
+  const inventarioAberto = () => D.inventarios.find(i => i.aberto);
+  const inventariosFeitos = () => D.inventarios.filter(i => !i.aberto).sort((a, b) => b.data.localeCompare(a.data) || (b.feitoEm || 0) - (a.feitoEm || 0));
+  const haDias = iso => { const n = Math.round((parseIso(hoje()) - parseIso(iso)) / 864e5); return n > 0 ? `há ${n} ${n > 1 ? "dias" : "dia"}` : "hoje"; };
+  const difInv = c => Math.round((c.q - c.app) * 1000) / 1000;
+  const nInv = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
+  function linhaInventario() { // para a tela Estoque
+    const ab = inventarioAberto(), ult = inventariosFeitos()[0], n = ab ? Object.values(ab.contagem || {}).filter(Boolean).length : 0;
+    return `<div class="entre" style="margin-top:12px;border-top:1px solid var(--linha);padding-top:12px"><div><div class="mut peq">Último inventário</div><b>${ult ? dataBR(ult.data) : "Nenhum ainda"}</b>${ult ? ` <span class="mut peq">${haDias(ult.data)}</span>` : ""}${ab ? `<div class="peq no-pc">Em andamento: ${nInv(n, "conferido", "conferidos")}</div>` : ""}</div>
+      <a class="btn peq" href="#/inventario">${ab ? "Continuar" : "Fazer inventário"}</a></div>`;
+  }
+  function telaInventario() {
+    const inv = inventarioAberto();
+    if (!inv) return telaInventarioInicio();
+    k.editando(true);
+    const cont = {}, vinc = vinculos();
+    for (const [id, c] of Object.entries(inv.contagem || {})) if (c && porId("produtos", id)) cont[id] = c;
+    const itens = D.produtos.map(p => ({ p, saldo: est(p.id).saldo, cat: categoriaDe(p), em: vinc.get(p.id) || [] }));
+    const temQtd = itens.filter(x => x.saldo !== 0 || cont[x.p.id]?.app), sem = itens.filter(x => !temQtd.includes(x));
+    const faltam = () => temQtd.filter(x => !cont[x.p.id]).length, difs = () => Object.values(cont).filter(c => difInv(c)).length;
+    let busca = "", filtro = "falta", pend = {}, timer = null;
+    const guardar = () => { clearTimeout(timer); timer = null; const d = pend; pend = {}; return Object.keys(d).length ? gravar([{ t: "upd", c: "inventarios", id: inv.id, d }]) : Promise.resolve(); };
+    const marcar = (id, c) => { if (c) cont[id] = c; else delete cont[id]; pend[`contagem.${id}`] = c; clearTimeout(timer); timer = setTimeout(() => guardar().catch(falha), 500); };
+    const estado = c => !c ? "" : difInv(c) ? `<span style="color:#fcd34d">✓ Vai ajustar: de ${valIn(c.app)} para ${valIn(c.q)}</span>` : `<span style="color:#86efac">✓ Confere</span>`;
+    const linha = ({ p, saldo, em }) => { const c = cont[p.id]; return `<div class="item" data-inv="${p.id}" style="cursor:default;flex-wrap:wrap"><div class="meio" style="flex-basis:100%"><div class="l1">${esc(p.nome)}</div><div class="l2">${esc([p.montagem ? "" : marcaDe(p), p.condicao].filter(Boolean).join(" · "))} · no app: <b>${valIn(c ? c.app : saldo)}</b></div>
+      ${em.map(x => `<div class="l2 no-pc">🔒 ${valIn(x.qtd)} em ${esc(x.dono.nome)}: não conte</div>`).join("")}<div class="peq" data-estado>${estado(c)}</div></div>
+      <div style="flex:1;min-width:150px">${campoQtd(`data-q aria-label="Quantidade contada"`, valIn(c ? c.q : Math.max(0, saldo)), { min: 0 })}</div><button type="button" class="btn ${c ? "" : "pri"}" data-ok>${c ? "Desfazer" : "Confere"}</button></div>`; };
+    const cabecalho = () => {
+      const f = faltam(), feitos = temQtd.length - f, d = difs();
+      $("#prog").innerHTML = `<div class="entre"><div><div class="mut peq">Conferidos</div><span class="total">${feitos} de ${temQtd.length}</span></div><div style="text-align:right"><div class="mut peq">Com diferença</div><span class="total">${d}</span></div></div>
+        <div style="height:6px;border-radius:3px;background:var(--linha);margin-top:10px;overflow:hidden"><div style="height:100%;width:${temQtd.length ? 100 * feitos / temQtd.length : 100}%;background:var(--azul)"></div></div>`;
+    };
+    const desenhar = () => {
+      const t = semAcento(busca.trim()).split(/\s+/).filter(Boolean);
+      const passa = x => (filtro === "todos" || (filtro === "falta") === !cont[x.p.id]) && t.every(y => semAcento([x.p.nome, marcaDe(x.p), x.p.condicao, x.cat].join(" ")).includes(y));
+      const l = temQtd.filter(passa), z = sem.filter(passa);
+      $("#lista").innerHTML = (CATS_ESTOQUE.concat([...new Set(l.map(x => x.cat))].filter(c => !CATS_ESTOQUE.includes(c))).map(c => {
+        const g = l.filter(x => x.cat === c); // produtos já vêm em ordem alfabética
+        return g.length ? `<h3 class="entre cat-busca"><span>${esc(c)}</span><span>${nInv(g.length, "item", "itens")}</span></h3><div class="lista">${g.map(linha).join("")}</div>` : "";
+      }).join("") || `<div class="vazio">${t.length ? "Nenhum item encontrado." : filtro === "falta" ? "Todos os itens com quantidade foram conferidos." : "Nada aqui ainda."}</div>`)
+        + (z.length ? dobra("inv-sem", "Sem quantidade no app", nInv(z.length, "item", "itens"), `<p class="peq mut">Não precisa conferir. Se achar algum destes, coloque a quantidade.</p><div class="lista">${z.map(linha).join("")}</div>`, t.length > 0) : "");
+    };
+    $app.innerHTML = topo("Inventário", "#/estoque") + `<div class="card"><div id="prog"></div>
+        <p class="peq mut">Conte cada item. Se bater com o app, toque em Confere. Se não bater, coloque a quantidade certa. Dá para sair e continuar depois: o estoque só muda quando você concluir.</p>
+        <div class="acoes"><button class="btn ok" id="concluir">Concluir inventário</button><button class="btn" id="descartar">Descartar</button></div></div>
+      <input class="busca" id="busca" type="search" placeholder="Buscar peça, marca ou categoria">
+      <div class="chips">${[["falta", "Falta conferir"], ["feitos", "Conferidos"], ["todos", "Todos"]].map(([i, n]) => `<button class="chip ${filtro === i ? "sel" : ""}" data-f="${i}">${n}</button>`).join("")}</div>
+      <div id="lista"></div>` + nav("estoque");
+    cabecalho(); desenhar();
+    $("#busca").oninput = e => { busca = e.target.value; desenhar(); };
+    $app.querySelectorAll("[data-f]").forEach(b => b.onclick = () => { filtro = b.dataset.f; $app.querySelectorAll("[data-f]").forEach(x => x.classList.toggle("sel", x === b)); desenhar(); });
+    // o item conferido continua na tela até trocar o filtro, para dar tempo de corrigir
+    const atualizar = (el, c) => { el.querySelector("[data-estado]").innerHTML = estado(c); const b = el.querySelector("[data-ok]"); b.textContent = c ? "Desfazer" : "Confere"; b.classList.toggle("pri", !c); cabecalho(); };
+    const saldoNa = id => cont[id]?.app ?? est(id).saldo;
+    $("#lista").oninput = e => {
+      const el = e.target.closest("[data-inv]"); if (!el || !e.target.matches("[data-q]") || !/\d/.test(e.target.value)) return;
+      const c = { q: Math.max(0, numIn(e.target.value)), app: saldoNa(el.dataset.inv) };
+      marcar(el.dataset.inv, c); atualizar(el, c);
+    };
+    $("#lista").onclick = e => {
+      const b = e.target.closest("[data-ok]"); if (!b) return;
+      const el = b.closest("[data-inv]"), id = el.dataset.inv, inp = el.querySelector("[data-q]");
+      if (cont[id]) { marcar(id, null); inp.value = valIn(Math.max(0, est(id).saldo)); return atualizar(el, null); }
+      if (!/\d/.test(inp.value)) return toast("Coloque a quantidade");
+      const c = { q: Math.max(0, numIn(inp.value)), app: saldoNa(id) }; marcar(id, c); atualizar(el, c);
+    };
+    $("#descartar").onclick = () => confirmar("Descartar este inventário?", "A contagem feita até agora se perde. O estoque não muda.", async () => {
+      clearTimeout(timer); pend = {}; await gravar([{ t: "del", c: "inventarios", id: inv.id }]); toast("Inventário descartado"); ir("#/estoque");
+    }, "Descartar");
+    $("#concluir").onclick = () => {
+      const feitos = Object.keys(cont).length, f = faltam();
+      if (!feitos) return toast("Confira pelo menos um item");
+      const aj = Object.entries(cont).filter(([, c]) => difInv(c)).map(([id, c]) => ({ p: porId("produtos", id), c, dif: difInv(c), medio: est(id).medio }));
+      const valor = soma(aj, x => x.dif * x.medio);
+      modal(`<h2>Concluir inventário</h2>${f ? `<p style="color:#fcd34d">${f > 1 ? `Faltam ${f} itens sem conferir. Eles ficam` : "Falta 1 item sem conferir. Ele fica"} com a quantidade que está no app.</p>` : `<p>Todos os itens foram conferidos.</p>`}
+        <label for="d">Data do inventário</label><input id="d" type="date" value="${hoje()}" max="${hoje()}">
+        <p><b>${aj.length ? nInv(aj.length, "quantidade vai ser ajustada", "quantidades vão ser ajustadas") : "Nenhuma quantidade para ajustar"}</b></p>
+        ${aj.length ? `<div class="lista">${listaLonga(aj.map(x => `<div class="item" style="cursor:default"><div class="meio"><div class="l1">${esc(x.p.nome)}</div><div class="l2">de ${valIn(x.c.app)} para ${valIn(x.c.q)}</div></div><b>${x.dif > 0 ? "+" : "−"}${valIn(Math.abs(x.dif))}</b></div>`), 6)}</div>
+        <p class="peq mut">Valor do estoque: ${valor < 0 ? "−" : "+"}${reais(Math.abs(valor))}. O ajuste não muda o lucro.</p>` : ""}
+        <div class="acoes"><button class="btn pri" id="ok">Concluir</button><button class="btn" data-fechar>Voltar</button></div>`, m => {
+        m.querySelector("#ok").onclick = async ev => {
+          const data = m.querySelector("#d").value || hoje();
+          if (data > hoje()) return toast("A data não pode ser no futuro");
+          if (!porId("inventarios", inv.id)?.aberto) { fecharModal(); toast("Este inventário já foi concluído em outro aparelho"); return ir("#/estoque"); }
+          ev.target.disabled = true; clearTimeout(timer); pend = {};
+          try {
+            await gravar([...aj.map(x => novoMov(`inv_${inv.id}_${x.p.id}`, { data, tipo: x.dif > 0 ? "entrada" : "saida", produtoId: x.p.id, qtd: Math.abs(x.dif), valorUn: x.dif > 0 ? x.medio : 0, obs: `Inventário: de ${valIn(x.c.app)} para ${valIn(x.c.q)}` })),
+              { t: "upd", c: "inventarios", id: inv.id, d: { aberto: false, data, feitoEm: Date.now(), conferidos: temQtd.length - f, total: temQtd.length, contagem: {}, ajustes: aj.map(x => ({ produtoId: x.p.id, nome: nomeCompleto(x.p), de: x.c.app, para: x.c.q })) } }]);
+            fecharModal(); toast("Inventário concluído"); ir("#/estoque");
+          } catch (x) { ev.target.disabled = false; falha(x); }
+        };
+      });
+    };
+  }
+  function telaInventarioInicio() {
+    const feitos = inventariosFeitos(), n = D.produtos.filter(p => est(p.id).saldo !== 0).length;
+    $app.innerHTML = topo("Inventário", "#/estoque") + `<div class="card"><h3>Novo inventário</h3>
+        <p>${n ? `${nInv(n, "item tem", "itens têm")} quantidade no app para você conferir.` : "Nenhum item tem quantidade no app. Dá para começar e colocar a quantidade do que você achar."}</p>
+        <p class="peq mut">Você passa por cada item, confirma ou corrige a quantidade e, no fim, conclui com a data. A contagem fica guardada: pode parar e continuar depois, até em outro aparelho.</p>
+        <button class="btn pri bloco" id="comecar">Começar inventário</button></div>
+      ${feitos.length ? `<h3>Inventários feitos</h3>${feitos.map(i => dobra("inv-" + i.id, dataBR(i.data), `${i.conferidos} de ${i.total} · ${nInv((i.ajustes || []).length, "ajuste", "ajustes")}`, i.ajustes?.length ? `<div class="lista">${listaLonga(i.ajustes.map(a => `<a class="item" href="#/estoque/${a.produtoId}"><div class="meio"><div class="l1">${esc(a.nome)}</div><div class="l2">de ${valIn(a.de)} para ${valIn(a.para)}</div></div></a>`), 10)}</div>` : `<p class="peq mut">Tudo o que foi conferido estava certo.</p>`)).join("")}` : ""}` + nav("estoque");
+    $("#comecar").onclick = async e => {
+      e.target.disabled = true;
+      try { await gravar([{ t: "set", c: "inventarios", id: novoId("inventarios"), d: { aberto: true, inicio: hoje(), contagem: {}, criado: Date.now() } }]); }
+      catch (x) { e.target.disabled = false; falha(x); }
+    };
   }
 
   // campos da montagem: cada um lista só as peças da sua categoria; o último pega o que sobrar
@@ -1090,6 +1201,7 @@ export function criarGestao(k) {
     else if (a === "lucro") telaLucro(q);
     else if (a === "importar") telaImportar();
     else if (a === "montar") telaMontar();
+    else if (a === "inventario") telaInventario();
     else if (a === "vendas") b ? telaFormVenda(b === "nova" ? null : b) : telaVendas(q);
     else if (a === "compras") b ? telaFormCompra(b === "nova" ? null : b) : telaCompras(q);
     else if (a === "estoque") b === "novo" ? telaFormProduto(null) : b && c === "editar" ? telaFormProduto(b) : b ? telaProduto(b) : telaEstoque();

@@ -1,7 +1,7 @@
 /* FC TECH Gestão — vendas, compras, lucro, estoque, contas a receber e importação das planilhas.
    O app.js chama criarGestao(k) passando o que este arquivo precisa (tela, banco, utilidades). */
 import { lerAbas, chaveProduto } from "./importar.js?v=2.0";
-import { CATS_ESTOQUE, CATS_COMPRA, adivinhar, categoriaDe, categoriaCompra, referenciaCompra } from "./categorias.js?v=2.2";
+import { CATS_ESTOQUE, CATS_COMPRA, TRABALHO, adivinhar, categoriaDe, categoriaCompra, referenciaCompra } from "./categorias.js?v=2.16";
 
 export const CATEGORIAS = ["PC gamer", "Revenda", "Serviço", "Desenvolvimento"];
 const MOTIVOS = ["Garantia", "Defeito", "Perda"]; // baixas que descontam do lucro
@@ -107,7 +107,7 @@ export function criarGestao(k) {
   const movCompra = (cid, desc, i, n, data) => novoMov(`compra_${cid}_${n}`, { data, tipo: "entrada", produtoId: i.produtoId, qtd: i.qtd, valorUn: i.custoUn, obs: `Compra: ${desc}`, origem: "compra", origemId: cid });
   /* compra sem peça escolhida: o próprio "O que foi comprado" vira o produto do estoque.
      Sugestão inicial da opção: não para anúncio, assinatura (recorrente) nem peça de um conserto específico. */
-  const costumaEstocar = (cat, ref, rec) => cat !== "Marketing" && !rec && !(cat === "Reparo" && ref);
+  const costumaEstocar = (cat, ref, rec) => cat !== "Marketing" && cat !== TRABALHO && !rec && !(cat === "Reparo" && ref);
   const catDoProduto = (nome, catCompra) => { const g = adivinhar(nome); return g === "Outros" && catCompra === "Ferramenta" ? "Ferramentas" : g; };
   // produto já cadastrado com esse nome e marca; sem marca digitada, vale também o único com o mesmo nome
   function acharProduto(nome, marca = "") {
@@ -211,7 +211,7 @@ export function criarGestao(k) {
 
   const SITUACOES = { devolver: "↩️ Será devolvido", incompleto: "⚠️ Chegou incompleto" };
   function modalChegada(c, n) {
-    const i = c.itens?.[n], marcado = (i || c).situacao || "", outras = pendentes(c).filter(x => x.n !== n && !x.i.situacao), qtdCompra = i ? i.qtd : c.qtd || 1;
+    const i = c.itens?.[n], marcado = (i || c).situacao || "", outras = pendentes(c).filter(x => x.n !== n && !x.i.situacao), qtdCompra = i ? i.qtd : c.qtd || 1, soTrabalho = !i && categoriaCompra(c) === TRABALHO;
     const ops = [["ok", marcado ? "Chegou tudo certo / vou ficar com ele" : "Chegou tudo certo"], ["incompleto", "Chegou incompleto"], ["devolver", "Será devolvido"], ["devolvido", "Já devolvi (cancela a compra)"], ...(marcado ? [["normal", "Ainda vai chegar (tirar a marcação)"]] : [])];
     const ROT = { ok: "Quantidade que chegou", incompleto: "Quantas entram no estoque agora", devolver: "Quantas serão devolvidas", devolvido: "Quantas foram devolvidas", normal: "Quantidade" };
     modal(`<h2>${marcado ? "Resolver" : "Registrar chegada"}</h2><p><b>${esc(i ? i.nome : c.desc)}</b></p>
@@ -231,12 +231,12 @@ export function criarGestao(k) {
         el("#cd").hidden = v === "devolver" || v === "normal" || (v === "incompleto" && !i);
         el("#co").hidden = v === "ok" || v === "normal"; el("#ro").textContent = v === "incompleto" ? "O que faltou" : "Motivo (opcional)";
         if (!i) {
-          el("#ce").hidden = v !== "ok"; el("#ceCampos").hidden = !el("#est").checked;
+          el("#ce").hidden = v !== "ok" || soTrabalho; el("#ceCampos").hidden = !el("#est").checked;
           const ja = acharProduto(el("#en").value, el("#em").value);
           el("#eja").textContent = ja ? `"${nomeCompleto(ja)}" já está cadastrado, com ${valIn(est(ja.id).saldo)} em estoque. O que chegou vai somar nele. Se você já deu entrada desta compra à mão, desmarque "Colocar no estoque".` : "";
         }
         if (el("#co2")) el("#co2").hidden = v !== "ok";
-        el("#dica").textContent = v === "ok" ? (i ? `Entra no estoque por ${reais(i.custoUn)} cada. Se chegar só uma parte, o resto continua a chegar.` : el("#est").checked ? `Entra no estoque por ${reais(c.valor / qtdCompra)} cada. Se a compra tem produtos diferentes, toque em Abrir a compra e adicione cada um.` : "A compra fica como entregue e nada entra no estoque.")
+        el("#dica").textContent = v === "ok" ? (i ? `Entra no estoque por ${reais(i.custoUn)} cada. Se chegar só uma parte, o resto continua a chegar.` : el("#est").checked ? `Entra no estoque por ${reais(c.valor / qtdCompra)} cada. Se a compra tem produtos diferentes, toque em Abrir a compra e adicione cada um.` : soTrabalho ? "Ferramenta de trabalho: a compra fica como entregue e nada entra no estoque." : "A compra fica como entregue e nada entra no estoque.")
           : v === "incompleto" ? `${i ? "O que estiver certo entra no estoque. " : ""}O que faltou continua em Produtos a chegar, marcado, até você resolver.`
           : v === "devolver" ? "Não entra no estoque. Fica marcado em Produtos a chegar até você confirmar que devolveu."
           : v === "devolvido" ? `Não entra no estoque e o valor sai da compra. ${c.itens?.length > 1 ? "Os outros produtos desta compra continuam nela." : "Devolvendo tudo, a compra fica cancelada."} Dá para desfazer abrindo a compra.` : "Volta a ficar só como a chegar.";
@@ -687,13 +687,14 @@ export function criarGestao(k) {
       <button class="btn pri bloco" type="submit">${c ? "Salvar alterações" : "Registrar compra"}</button></form>
       ${c ? cartaoDevolvidos(c) : ""}
       ${c ? `<button class="btn perigo" id="excluir" style="margin-top:14px">Excluir compra</button>` : ""}`;
-    const DICAS = { Estoque: "Peças e aparelhos para montar ou revender.", Ferramenta: "Ferramentas e materiais usados na assistência.", Reparo: "Produtos usados nos consertos.", Marketing: "Anúncios, placas, cartões e divulgação.", Outros: "O que não se encaixa nas outras." };
-    const verCat = () => { const x = $("#cat").value; $("#catDica").textContent = DICAS[x] || ""; $("#boxEst").hidden = x === "Marketing" && !itens.length; };
+    const DICAS = { Estoque: "Peças e aparelhos para montar ou revender.", Ferramenta: "Ferramentas e materiais que você controla no estoque.", [TRABALHO]: "Ferramentas de uso próprio. Não entram no estoque.", Reparo: "Produtos usados nos consertos.", Marketing: "Anúncios, placas, cartões e divulgação.", Outros: "O que não se encaixa nas outras." };
+    const verCat = () => { const x = $("#cat").value; $("#catDica").textContent = DICAS[x] || ""; $("#boxEst").hidden = x === TRABALHO || (x === "Marketing" && !itens.length); };
     // compra nova de Estoque ou Reparo começa como "a chegar"; as outras categorias, como entregues
     let mexeu = !!c; if (c) $("#chegou").checked = c.chegou !== false;
     const verChegou = () => {
-      if (!mexeu) $("#chegou").checked = !["Estoque", "Reparo"].includes($("#cat").value);
-      $("#chegouDica").textContent = $("#chegou").checked ? "As peças desta compra entram no estoque ao salvar." : c && c.chegou !== false && itens.length ? "Ao salvar, as peças saem do estoque e voltam para Produtos a chegar." : "Fica em Estoque → Produtos a chegar até você marcar a chegada.";
+      if (!mexeu) $("#chegou").checked = !["Estoque", "Reparo", TRABALHO].includes($("#cat").value);
+      const deTrabalho = $("#cat").value === TRABALHO;
+      $("#chegouDica").textContent = deTrabalho ? ($("#chegou").checked ? "" : "Fica em Estoque → Produtos a chegar até você marcar a chegada, mas não entra no estoque. ") + (itens.length ? "Ao salvar, o que esta compra colocou no estoque sai dele." : "") : $("#chegou").checked ? "As peças desta compra entram no estoque ao salvar." : c && c.chegou !== false && itens.length ? "Ao salvar, as peças saem do estoque e voltam para Produtos a chegar." : "Fica em Estoque → Produtos a chegar até você marcar a chegada.";
     };
     $("#chegou").onchange = () => { mexeu = true; verChegou(); };
     $("#cat").onchange = () => { verCat(); verChegou(); }; verCat(); verChegou();
@@ -713,8 +714,17 @@ export function criarGestao(k) {
     $("#f").onsubmit = async ev => {
       ev.preventDefault(); const btn = ev.submitter; if (btn) btn.disabled = true;
       try {
-        const qtd = ed.fechar(), cid = c?.id || novoId("compras"), ops = [], chegou = $("#chegou").checked, usados = itens.filter(i => i.qtd > 0);
-        if (!itens.length && $("#auto").checked && $("#cat").value !== "Marketing") {
+        const qtd = ed.fechar(), cid = c?.id || novoId("compras"), ops = [], chegou = $("#chegou").checked, deTrabalho = $("#cat").value === TRABALHO, usados = deTrabalho ? [] : itens.filter(i => i.qtd > 0);
+        if (deTrabalho && c) {
+          const jaSaiu = movsDe("compra", cid).find(m => est(m.produtoId).saldo < m.qtd);
+          if (jaSaiu) { toast(`"${porId("produtos", jaSaiu.produtoId)?.nome || "A peça"}" já foi vendida, usada ou vinculada: não dá para tirar do estoque`); if (btn) btn.disabled = false; return; }
+          // o cadastro criado só por esta compra (mesmo nome, sem outro uso) sai junto
+          for (const id of new Set(itens.map(i => i.produtoId))) {
+            const p = porId("produtos", id), usado = D.movs.some(m => m.produtoId === id && !(m.origem === "compra" && m.origemId === cid)) || D.compras.some(x => x.id !== cid && (x.itens || []).some(i => i.produtoId === id)) || k.oss().some(o => (o.orcamento?.itens || []).some(i => i.produtoId === id));
+            if (p && !usado && chaveProduto(p.nome) === chaveProduto(c.desc)) ops.push({ t: "del", c: "produtos", id });
+          }
+        }
+        if (!itens.length && !deTrabalho && $("#auto").checked && $("#cat").value !== "Marketing") {
           const nome = $("#desc").value.trim(), ja = acharProduto(nome);
           usados.push({ produtoId: ja?.id || "", nome: ja?.nome || nome, condicao: "Novo", categoria: catDoProduto(nome, $("#cat").value), qtd, custoUn: numIn($("#valor").value) / qtd });
         }

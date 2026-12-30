@@ -26,7 +26,8 @@ export const adivinhar = nome => { const n = sem(nome); return (REGRAS.find(([, 
 export const categoriaDe = p => p.categoria || (p.montagem ? "PCs montados" : adivinhar(p.nome));
 
 /* Categorias de compra. As compras antigas guardam só o texto da planilha (grupo), que é encaixado aqui. */
-export const CATS_COMPRA = ["Estoque", "Ferramenta", "Reparo", "Marketing", "Outros"];
+export const TRABALHO = "Ferramentas de trabalho"; // ferramentas de uso próprio: nunca entram no estoque
+export const CATS_COMPRA = ["Estoque", "Ferramenta", TRABALHO, "Reparo", "Marketing", "Outros"];
 export function categoriaCompra(c) {
   if (c.categoria) return c.categoria;
   const g = sem(c.grupo).trim();

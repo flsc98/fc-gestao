@@ -35,7 +35,7 @@ h1 { font-size: 22px; } h2 { font-size: 19px; } h3 { font-size: 16px; color: var
 
 /* navegação inferior */
 .nav { position: fixed; bottom: 0; left: 0; right: 0; z-index: 10; display: flex; justify-content: center; background: var(--barra); border-top: 1px solid var(--linha); padding-bottom: env(safe-area-inset-bottom); }
-.nav a { flex: 1; max-width: 200px; text-align: center; padding: 9px 4px 10px; color: var(--mut); text-decoration: none; font-size: 12px; }
+.nav a { flex: 1 1 0; min-width: 0; max-width: 180px; text-align: center; padding: 9px 0 10px; color: var(--mut); text-decoration: none; font-size: clamp(10.5px, 3.1vw, 12px); }
 .nav a span { display: block; font-size: 21px; line-height: 1.2; }
 .nav a.ativo { color: var(--azul); }
 
@@ -189,9 +189,11 @@ button.item[disabled] { cursor: not-allowed; }
 .guia-barra small { display: block; font-weight: 400; opacity: .8; }
 
 /* faturamento */
-.par { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-.par .card { color: inherit; text-decoration: none; min-width: 0; }
-.par .total { font-size: clamp(16px, 4.8vw, 20px); overflow-wrap: anywhere; }
+.tres { display: grid; grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)); gap: 10px; color: inherit; text-decoration: none; }
+.tres > span > * { display: block; }
+.contas { margin-bottom: 12px; }
+.contas .card { margin: 0; }
+.contas .tab { margin-top: 8px; }
 .destaque { background: linear-gradient(135deg, #2f4f8c, var(--card)); }
 .grande { font-size: clamp(28px, 9vw, 36px); font-weight: 800; line-height: 1.2; overflow-wrap: anywhere; }
 .sobe { color: #86efac; }

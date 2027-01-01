@@ -9,10 +9,10 @@ import {
   getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult, onAuthStateChanged, signOut
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import { firebaseConfig, EMPRESA, DONOS } from "./firebase-config.js?v=1.0";
-import { criarGestao } from "./gestao.js?v=2.17";
+import { criarGestao } from "./gestao.js?v=2.18";
 import { criarDiagnostico } from "./diagnostico.js?v=2.12";
 
-const VERSAO = "2.17";
+const VERSAO = "2.18";
 const LOGO = `<img class="logo-img" src="imagens/logo.png" width="1152" height="266" alt="FC TECH">`;
 const LOGO_TOPO = `<img class="logo-topo" src="imagens/logo-topo.png" width="578" height="96" alt="FC TECH">`;
 const VAZIO_IMG = `<img class="vazio-img" src="imagens/lista-vazia.png" width="606" height="391" alt="">`;
@@ -35,6 +35,14 @@ const TIPOS = ["Celular", "Notebook", "PC / Desktop", "Tablet", "Console", "Smar
 const ACESSORIOS = ["Carregador", "Cabo", "Fonte", "Capinha", "Película", "Chip", "Cartão de memória", "Caixa", "Mouse", "Teclado", "Bolsa / case"];
 const LOCAIS = ["Balcão", "Domicílio – Itajaí", "Domicílio – região"];
 const PAGAMENTOS = ["Pix", "Dinheiro", "Cartão de débito", "Cartão de crédito", "A receber (fiado)"];
+
+// quando a FC TECH recusa o reparo: [id gravado na OS, nome, frase para o cliente]
+const MOTIVOS_RECUSA = [
+  ["sem_conserto", "Não tem conserto", "infelizmente ele não tem conserto"],
+  ["inviavel", "Reparo inviável (não compensa)", "infelizmente o reparo não compensa pelo custo"],
+  ["sem_peca", "Peça não encontrada", "infelizmente não encontrei a peça necessária para o reparo"],
+  ["outro", "Outro motivo", "infelizmente não será possível fazer o reparo"]
+];
 
 const CFG_PADRAO = {
   nome: "FC TECH",
@@ -236,6 +244,11 @@ function calc(os) {
   const custo = itens.reduce((s, i) => s + (+i.custo || 0), 0);
   return { total, custo, lucro: total - custo };
 }
+// recusa: vale "cliente" nas OS antigas, que não têm o campo recusadoPor
+const recusada = os => os.orcamento?.situacao === "recusado";
+const recusaNossa = os => recusada(os) && os.orcamento.recusadoPor === "fctech";
+const motivoRecusa = os => MOTIVOS_RECUSA.find(m => m[0] === os.orcamento?.motivoRecusa) || MOTIVOS_RECUSA[3];
+const nomeRecusa = os => recusaNossa(os) ? "Reparo recusado" : "Cliente recusou";
 const garantiaPadrao = os => {
   const g = (os.orcamento?.itens || []).map(i => +i.garantia || 0).filter(Boolean);
   return g.length ? Math.max(...g) : +cfg.garantiaDias || 90;
@@ -258,7 +271,9 @@ function textoWa(tipo, os) {
     case "reparo":
       return `Olá, ${n}! Seu *${ap}* (OS ${nOS}) já está em reparo. Te aviso assim que ficar pronto.${ass}`;
     case "pronto":
-      return os.orcamento?.situacao === "recusado"
+      return recusaNossa(os)
+        ? `Olá, ${n}! Avaliei seu *${ap}* (OS ${nOS}) e ${motivoRecusa(os)[2]}. Ele já pode ser retirado.${total ? `\nTaxa de diagnóstico: *${reais(total)}*.` : "\nNão há nada a pagar."}\n\nMe avise o melhor horário para a retirada.${ass}`
+        : recusada(os)
         ? `Olá, ${n}! Seu *${ap}* (OS ${nOS}) já pode ser retirado.${total ? `\nTaxa de diagnóstico: *${reais(total)}*.` : ""}\n\nMe avise o melhor horário para a retirada.${ass}`
         : `Olá, ${n}! Seu *${ap}* está *pronto*! (OS ${nOS})\n\n*Total: ${reais(total)}*\nFormas de pagamento: Pix, dinheiro ou cartão.\n\nMe avise o melhor horário para retirar${os.local?.startsWith("Domicílio") ? " ou para eu levar até você" : ""}.${ass}`;
     case "entregue": {
@@ -296,7 +311,7 @@ function topo(titulo, voltar) {
 }
 function nav(ativo) {
   if (ativo === "clientes" || ativo === "ajustes") ativo = "mais";
-  const it = [["inicio", "🏠", "Início"], ["os", "🛠️", "Ordens"], ["estoque", "📦", "Estoque"], ["mais", "☰", "Mais"]];
+  const it = [["inicio", "🏠", "Início"], ["os", "🛠️", "Ordens"], ["estoque", "📦", "Estoque"], ["faturamento", "📊", "Faturamento"], ["mais", "☰", "Mais"]];
   return `<nav class="nav">${it.map(([r, i, t]) => `<a href="#/${r}" class="${ativo === r ? "ativo" : ""}"><span>${i}</span>${t}</a>`).join("")}</nav>`;
 }
 document.addEventListener("click", e => {
@@ -388,7 +403,7 @@ function itemOS(o) {
   return `<a class="item" href="#/os/${o.id}">
     <div class="num">${numOS(o.num)}</div>
     <div class="meio"><div class="l1">${esc(o.clienteNome || "Sem cliente")} · ${esc(aparelho(o))}</div>
-      <div class="l2">${esc(o.defeito || "")}</div></div>
+      <div class="l2">${recusada(o) ? `${nomeRecusa(o)} · ` : ""}${esc(o.defeito || "")}</div></div>
     <div style="text-align:right">${tagSt(o.status)}<div class="peq mut" style="margin-top:4px">${total ? reais(total) : ""}</div></div></a>`;
 }
 function telaInicio() {
@@ -418,12 +433,12 @@ function telaListaOS(q) {
   let filtro = q.get("st") || "abertas", busca = "";
   const desenharLista = () => {
     const t = semAcento(busca), dig = soDig(busca);
-    let l = oss.filter(o => filtro === "todas" ? true : filtro === "abertas" ? o.status !== "entregue" : o.status === filtro);
+    let l = oss.filter(o => filtro === "todas" ? true : filtro === "recusadas" ? recusada(o) : filtro === "abertas" ? o.status !== "entregue" : o.status === filtro);
     if (t) l = l.filter(o => semAcento([o.clienteNome, o.marca, o.modelo, o.tipo, o.defeito, o.serie, numOS(o.num)].join(" ")).includes(t) || (dig && (soDig(o.clienteFone).includes(dig) || String(o.num) === dig)));
     l.sort((a, b) => (b.num || 0) - (a.num || 0));
     $app.querySelector("#lista").innerHTML = listaLonga(l.map(itemOS), 25) || `<div class="vazio">${VAZIO_IMG}Nenhuma OS encontrada.</div>`;
   };
-  const chips = [["abertas", "Abertas"], ...STATUS.map(s => [s.id, s.nome]), ["todas", "Todas"]];
+  const chips = [["abertas", "Abertas"], ...STATUS.map(s => [s.id, s.nome]), ["recusadas", "Recusadas"], ["todas", "Todas"]];
   $app.innerHTML = topo("Ordens de serviço") + `
     <input class="busca" id="busca" type="search" placeholder="Buscar por nº, cliente, telefone, modelo…">
     <div class="chips">${chips.map(([id, n]) => `<button class="chip ${filtro === id ? "sel" : ""}" data-f="${id}">${esc(n)}</button>`).join("")}</div>
@@ -578,7 +593,7 @@ function telaOS(id) {
   $app.innerHTML = topo(`OS ${numOS(os.num)}`, "#/os") + `
     ${nova ? `<div class="aviso">OS registrada! <a href="${linkWa(fone, textoWa("recebido", os))}" target="_blank" rel="noopener">Avisar o cliente no WhatsApp</a> · <a href="#" data-pdf="entrada">Comprovante de entrada (PDF)</a></div>` : ""}
     <div class="card">
-      <div class="entre"><div>${tagSt(os.status)}</div><div class="total">${reais(total)}</div></div>
+      <div class="entre"><div>${tagSt(os.status)}${recusada(os) ? ` <span class="tag st-peca">${nomeRecusa(os)}</span>` : ""}</div><div class="total">${reais(total)}</div></div>
       <div style="margin-top:12px" class="grade2">
         <div class="dado"><div class="r">Cliente</div><a href="#/clientes/${os.clienteId}" style="color:inherit"><b>${esc(os.clienteNome)}</b></a><div class="peq mut">${esc(fmtFone(fone))}</div></div>
         <div class="dado"><div class="r">Aparelho</div><b>${esc(aparelho(os))}</b>${os.cor ? `<div class="peq mut">${esc(os.cor)}</div>` : ""}${os.serie ? `<div class="peq mut">IMEI/série: ${esc(os.serie)}</div>` : ""}</div>
@@ -606,18 +621,23 @@ function telaOS(id) {
 
     ${guia.cartao(os)}
 
+    ${recusada(os) ? `<div class="card"><h3>Recusa</h3><p style="margin-top:0"><b>${recusaNossa(os) ? `Reparo recusado pela ${esc(cfg.nome)}: ${esc(motivoRecusa(os)[1])}` : "O cliente recusou o reparo"}</b></p>
+      ${o.detalheRecusa ? `<p class="longo">${esc(o.detalheRecusa)}</p>` : ""}<p>Cobrança da avaliação: <b>${reais(o.taxaRecusa)}</b></p>
+      ${os.status !== "entregue" ? `<button class="btn peq" id="reabrir">Desfazer recusa</button>` : ""}</div>`
+    : os.status !== "entregue" ? `<div class="card"><h3>Não vai ser consertado?</h3><div class="lin"><button class="btn perigo" data-recusar="fctech">Recusar reparo</button><button class="btn perigo" data-recusar="cliente">Cliente recusou</button></div>
+      <p class="peq mut" style="margin-bottom:0">Recusar reparo é para quando não tem conserto ou não compensa. Nos dois casos, o aparelho fica pronto para devolver.</p></div>` : ""}
+
     <div class="card"><div class="entre"><h3 style="margin:0">Orçamento</h3>
-      ${o.situacao === "aprovado" ? `<span class="tag st-pronto">Aprovado</span>` : o.situacao === "recusado" ? `<span class="tag st-peca">Recusado</span>` : `<span class="tag">Pendente</span>`}</div>
+      ${o.situacao === "aprovado" ? `<span class="tag st-pronto">Aprovado</span>` : o.situacao === "recusado" ? `<span class="tag st-peca">${nomeRecusa(os)}</span>` : `<span class="tag">Pendente</span>`}</div>
       ${(o.itens || []).length ? `<table class="tab" style="margin-top:8px"><tr><th>Item</th><th class="v">Valor</th></tr>
         ${o.itens.map(i => `<tr><td>${esc(i.desc)}${+i.custo ? `<div class="peq mut">custo ${reais(i.custo)}</div>` : ""}</td><td class="v">${reais(i.valor)}</td></tr>`).join("")}
         </table>` : `<p class="mut">Nenhum item ainda.</p>`}
-      ${o.situacao === "recusado" ? `<p>Cobrança da recusa (diagnóstico): <b>${reais(o.taxaRecusa)}</b></p>` : ""}
       ${o.obs ? `<p class="peq">${esc(o.obs)}</p>` : ""}
       <div class="entre" style="margin-top:8px"><div class="peq mut">Custo ${reais(custo)} · Lucro <b style="color:var(--texto)">${reais(lucro)}</b></div><div class="total">${reais(total)}</div></div>
       <div class="acoes">
         ${os.status !== "entregue" ? `<a class="btn pri" href="#/os/${os.id}/orcamento">${(o.itens || []).length ? "Editar orçamento" : "Montar orçamento"}</a>` : ""}
-        ${(o.itens || []).length && o.situacao === "pendente" && os.status !== "entregue" ? `<button class="btn ok" id="aprovar">Cliente aprovou</button><button class="btn perigo" id="recusar">Cliente recusou</button>` : ""}
-        ${o.situacao !== "pendente" && os.status !== "entregue" ? `<button class="btn peq" id="reabrir">Voltar para pendente</button>` : ""}
+        ${(o.itens || []).length && o.situacao === "pendente" && os.status !== "entregue" ? `<button class="btn ok" id="aprovar">Cliente aprovou</button>` : ""}
+        ${o.situacao === "aprovado" && os.status !== "entregue" ? `<button class="btn peq" id="reabrir">Voltar para pendente</button>` : ""}
       </div>
     </div>
 
@@ -642,9 +662,14 @@ function telaOS(id) {
   $app.querySelectorAll("[data-pdf]").forEach(b => b.addEventListener("click", e => { e.preventDefault(); b.dataset.pdf === "entrada" ? pdfEntrada(os) : pdfRecibo(os); }));
   $app.querySelectorAll("[data-st]").forEach(b => b.onclick = () => trocarStatus(os, b.dataset.st));
   $("#aprovar")?.addEventListener("click", () => aprovar(os));
-  $("#recusar")?.addEventListener("click", () => recusar(os));
+  $app.querySelectorAll("[data-recusar]").forEach(b => b.onclick = () => recusar(os, b.dataset.recusar));
   $("#reabrir")?.addEventListener("click", async () => {
-    try { await salvarOS(os.id, { "orcamento.situacao": "pendente", historico: [...(os.historico || []), { st: os.status, txt: "Orçamento voltou para pendente", em: agora() }] }); } catch (e) { falha(e); }
+    try {
+      if (recusada(os)) { // volta ao status e à situação de antes da recusa
+        const a = o.antesRecusa || {}, st = a.status || "diagnostico";
+        await salvarOS(os.id, { "orcamento.situacao": a.situacao || "pendente", "orcamento.taxaRecusa": 0, "orcamento.recusadoPor": "", "orcamento.motivoRecusa": "", "orcamento.detalheRecusa": "", "orcamento.antesRecusa": null, status: st, prontoEm: a.prontoEm || null, historico: [...(os.historico || []), { st, txt: `Recusa desfeita: voltou para ${stNome(st)}`, em: agora() }] });
+      } else await salvarOS(os.id, { "orcamento.situacao": "pendente", historico: [...(os.historico || []), { st: os.status, txt: "Orçamento voltou para pendente", em: agora() }] });
+    } catch (e) { falha(e); }
   });
   $("#excluir").onclick = () => modal(`<h2>Excluir a OS ${numOS(os.num)}?</h2><p class="mut">Peças do estoque usadas nela voltam para o saldo e as parcelas a receber são apagadas. Isso não pode ser desfeito.</p>
     <div class="acoes"><button class="btn perigo" id="sim">Excluir</button><button class="btn" data-fechar>Cancelar</button></div>`, m => {
@@ -662,6 +687,7 @@ function perguntarWa(os, tipo, titulo) {
 
 async function trocarStatus(os, st, confirmado) {
   if (st === os.status) return;
+  if (recusada(os) && ["aprovacao", "peca", "reparo"].includes(st)) return toast(os.status === "entregue" ? "Desfaça a entrega primeiro: toque em Pronto" : "Toque em Desfazer recusa primeiro");
   const desfazer = os.status === "entregue" ? gestao.opsDesfazerOS(os.id) : [];
   if (desfazer.length && !confirmado) return modal(`<h2>Desfazer a entrega?</h2><p class="mut">As peças voltam para o estoque e as parcelas a receber desta OS são apagadas, inclusive as já pagas.</p>
     <div class="acoes"><button class="btn perigo" id="sim">Desfazer entrega</button><button class="btn" data-fechar>Cancelar</button></div>`, m => {
@@ -695,20 +721,27 @@ function aprovar(os) {
     });
   });
 }
-function recusar(os) {
-  const taxas = (os.orcamento?.itens || []).filter(i => i.tipo === "taxa").reduce((s, i) => s + (+i.valor || 0), 0);
-  modal(`<h2>Orçamento recusado</h2><p class="mut">Valor a cobrar pela avaliação (diagnóstico${taxas ? " + taxa de domicílio" : ""}). Coloque 0 para não cobrar.</p>
-    <label for="taxa">Valor</label><input id="taxa" inputmode="decimal" value="${valIn(+cfg.diagnostico + taxas)}">
+function recusar(os, por) {
+  const nossa = por === "fctech", taxas = (os.orcamento?.itens || []).filter(i => i.tipo === "taxa").reduce((s, i) => s + (+i.valor || 0), 0);
+  const avaliacao = +cfg.diagnostico + taxas, oQue = `diagnóstico${taxas ? " + taxa de domicílio" : ""}`;
+  modal(`<h2>${nossa ? "Recusar reparo" : "Cliente recusou"}</h2>
+    ${nossa ? `<label for="motivo">Motivo</label><select id="motivo">${MOTIVOS_RECUSA.map(([id, n]) => `<option value="${id}">${n}</option>`).join("")}</select>` : ""}
+    <label for="detalhe">Detalhe (opcional, só aparece aqui na OS)</label><input id="detalhe" placeholder="${nossa ? "Ex.: placa oxidada" : "Ex.: achou caro"}">
+    <label for="taxa">Valor a cobrar pela avaliação</label><input id="taxa" inputmode="decimal" value="${nossa ? 0 : valIn(avaliacao)}">
+    <p class="peq mut">${nossa ? `Começa em 0. Se for cobrar o ${oQue}, são ${reais(avaliacao)}.` : `É o ${oQue}. Coloque 0 para não cobrar.`}</p>
     <div class="acoes"><button class="btn pri" id="ok">Confirmar</button><button class="btn" data-fechar>Cancelar</button></div>`, m => {
-    m.querySelector("#ok").onclick = async () => {
+    m.querySelector("#ok").onclick = async ev => {
+      ev.target.disabled = true;
       try {
-        const taxa = numIn(m.querySelector("#taxa").value);
-        const hist = [...(os.historico || []), { st: os.status, txt: "Orçamento recusado", em: agora() }, { st: "pronto", em: agora() }];
-        await salvarOS(os.id, { "orcamento.situacao": "recusado", "orcamento.taxaRecusa": taxa, status: "pronto", prontoEm: hoje(), historico: hist });
+        const d = { situacao: "recusado", taxaRecusa: Math.max(0, numIn(m.querySelector("#taxa").value)), recusadoPor: por, motivoRecusa: nossa ? m.querySelector("#motivo").value : "", detalheRecusa: m.querySelector("#detalhe").value.trim(),
+          antesRecusa: { status: os.status, situacao: os.orcamento?.situacao || "pendente", prontoEm: os.prontoEm || "" } };
+        const atual = { ...os, status: "pronto", orcamento: { ...os.orcamento, ...d } };
+        const txt = nossa ? `Reparo recusado: ${motivoRecusa(atual)[1]}` : "Cliente recusou o reparo";
+        const hist = [...(os.historico || []), { st: os.status, txt, em: agora() }, { st: "pronto", em: agora() }];
+        await salvarOS(os.id, { ...Object.fromEntries(Object.entries(d).map(([c, v]) => ["orcamento." + c, v])), status: "pronto", prontoEm: hoje(), historico: hist });
         fecharModal();
-        const atual = { ...os, status: "pronto", orcamento: { ...os.orcamento, situacao: "recusado", taxaRecusa: taxa } };
         perguntarWa(atual, "pronto", "Pronto para devolver");
-      } catch (e) { falha(e); }
+      } catch (e) { ev.target.disabled = false; falha(e); }
     };
   });
 }
@@ -1165,13 +1198,15 @@ async function pdfRecibo(os) {
     const { total } = calc(os), recusado = os.orcamento?.situacao === "recusado";
     const pago = os.pagamento?.valor ?? total;
     const cli = cliPorId(os.clienteId) || {};
-    const p = await novoPDF(`Recibo – OS ${numOS(os.num)}`, os.entregueEm ? `Entrega: ${dataBR(os.entregueEm)}` : "");
-    p.texto(`Recebi de ${os.clienteNome}${cli.documento ? `, CPF/CNPJ ${cli.documento},` : ""} a quantia de ${reais(pago)} (${extenso(pago)}), referente ao serviço abaixo no aparelho ${aparelho(os)}${os.serie ? ` (IMEI/série ${os.serie})` : ""}.`, { tam: 10.5 });
+    const p = await novoPDF(`${recusado && !(+pago) ? "Devolução" : "Recibo"} – OS ${numOS(os.num)}`, os.entregueEm ? `Entrega: ${dataBR(os.entregueEm)}` : "");
+    const semCobrar = recusado && !(+pago);
+    if (semCobrar) p.texto(`Aparelho ${aparelho(os)}${os.serie ? ` (IMEI/série ${os.serie})` : ""} devolvido a ${os.clienteNome}${cli.documento ? `, CPF/CNPJ ${cli.documento},` : ""} sem reparo e sem cobrança.`, { tam: 10.5 });
+    else p.texto(`Recebi de ${os.clienteNome}${cli.documento ? `, CPF/CNPJ ${cli.documento},` : ""} a quantia de ${reais(pago)} (${extenso(pago)}), referente ao serviço abaixo no aparelho ${aparelho(os)}${os.serie ? ` (IMEI/série ${os.serie})` : ""}.`, { tam: 10.5 });
     p.secao("Serviço");
-    if (recusado) p.par("Avaliação técnica (orçamento recusado)", reais(total));
+    if (recusado) p.par(recusaNossa(os) ? `Avaliação técnica (reparo não realizado: ${motivoRecusa(os)[1].split(" (")[0].toLowerCase()})` : "Avaliação técnica (orçamento recusado)", reais(total));
     else (os.orcamento?.itens || []).forEach(i => p.par(i.desc, reais(i.valor)));
     p.y += 1; p.texto(`Total: ${reais(total)}`, { neg: true, tam: 12 });
-    if (os.pagamento?.forma) p.par("Forma de pagamento", os.pagamento.forma + (os.pagamento.pago === false ? " (pendente)" : ""));
+    if (os.pagamento?.forma && !semCobrar) p.par("Forma de pagamento", os.pagamento.forma + (os.pagamento.pago === false ? " (pendente)" : ""));
     p.texto(`${cfg.cidade}, ${dataBR(os.entregueEm || hoje())}.`, { tam: 10 });
     p.assinaturas(cfg.nome, "Cliente");
 

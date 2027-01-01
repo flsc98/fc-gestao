@@ -348,11 +348,12 @@ export function criarGestao(k) {
 
   /* ================= lucro ================= */
   const osEntregues = () => k.oss().filter(o => o.status === "entregue" && o.entregueEm);
-  function resumo(prefixo) {
-    const v = D.vendas.filter(x => String(x.data).startsWith(prefixo)), o = osEntregues().filter(x => x.entregueEm.startsWith(prefixo)).map(x => k.calc(x));
-    const compras = soma(D.compras.filter(x => String(x.data).startsWith(prefixo)), x => x.valor);
+  function resumo(quando) { // começo da data ("2027-01") ou função que diz se a data entra
+    const entra = typeof quando === "function" ? d => quando(String(d || "")) : d => String(d).startsWith(quando);
+    const v = D.vendas.filter(x => entra(x.data)), o = osEntregues().filter(x => entra(x.entregueEm)).map(x => k.calc(x));
+    const compras = soma(D.compras.filter(x => entra(x.data)), x => x.valor);
     const bruto = soma(v, x => x.valor) + soma(o, x => x.total), custo = soma(v, x => x.custo) + soma(o, x => x.custo);
-    const baixas = soma(D.movs.filter(m => m.motivo && MOTIVOS.includes(m.motivo) && String(m.data).startsWith(prefixo)), m => m.qtd * m.custoUn);
+    const baixas = soma(D.movs.filter(m => m.motivo && MOTIVOS.includes(m.motivo) && entra(m.data)), m => m.qtd * m.custoUn);
     const cat = {};
     for (const x of v) { const c = x.categoria || "Sem categoria"; cat[c] = (cat[c] || 0) + x.valor - x.custo; }
     if (o.length) cat["Serviço"] = (cat["Serviço"] || 0) + soma(o, x => x.lucro);
@@ -363,24 +364,6 @@ export function criarGestao(k) {
   const mesVizinho = (ym, n) => somaMeses(ym + "-01", n).slice(0, 7);
   const barraMes = (rt, ym) => `<div class="entre mes"><a class="btn peq" href="#/${rt}?m=${mesVizinho(ym, -1)}" aria-label="Mês anterior">←</a><b>${nomeMes(ym)}</b><a class="btn peq" href="#/${rt}?m=${mesVizinho(ym, 1)}" aria-label="Próximo mês">→</a></div>`;
   const mesDaRota = q => /^\d{4}-\d{2}$/.test(q.get("m") || "") ? q.get("m") : hoje().slice(0, 7);
-
-  function telaLucro(q) {
-    const anos = [...new Set([hoje().slice(0, 4), ...D.vendas.map(v => v.data.slice(0, 4)), ...D.compras.map(c => c.data.slice(0, 4)), ...osEntregues().map(o => o.entregueEm.slice(0, 4))])].sort().reverse();
-    const ano = anos.includes(q.get("a")) ? q.get("a") : anos[0];
-    const meses = []; for (let m = 12; m >= 1; m--) { const ym = `${ano}-${String(m).padStart(2, "0")}`, r = resumo(ym); if (r.n || r.compras) meses.push([ym, r]); }
-    const t = resumo(ano), geral = resumo(""), cats = r => Object.entries(r.cat).sort((a, b) => b[1] - a[1]);
-    $app.innerHTML = topo("Lucro", "#/mais") + `
-      <div class="chips">${anos.map(a => `<a class="chip ${a === ano ? "sel" : ""}" href="#/lucro?a=${a}" style="text-decoration:none">${a}</a>`).join("")}</div>
-      <div class="card"><h3>Ano de ${ano}</h3><div class="grade2">
-        <div class="dado"><div class="r">Lucro das vendas e serviços</div><span class="total">${reais(t.lucro)}</span></div>
-        <div class="dado"><div class="r">Entrou − compras do ano</div><span class="total">${reais(t.saldo)}</span></div></div>
-        <table class="tab">${cats(t).map(([c, v]) => `<tr><td>${esc(c)}</td><td class="v">${reais(v)}</td></tr>`).join("")}</table>
-        <p class="peq mut">Lucro = valor vendido − custo do que foi vendido − baixas por garantia, defeito ou perda. A segunda conta desconta todas as compras, inclusive ferramentas e o que ainda está no estoque. Desde o começo, ela dá ${reais(geral.saldo)}.</p></div>
-      ${meses.map(([ym, r], i) => dobra("lucro-" + ym, nomeMes(ym), reais(r.lucro), `
-        <div class="peq mut">Vendido ${reais(r.bruto)} · custo ${reais(r.custo)} · compras do mês ${reais(r.compras)} · entrou − compras ${reais(r.saldo)}</div>
-        <div class="peq" style="margin-top:6px">${cats(r).map(([c, v]) => `${esc(c)}: <b>${reais(v)}</b>`).join(" · ")}</div>
-        <div class="lin" style="margin-top:8px"><a class="btn peq" href="#/vendas?m=${ym}">Ver vendas</a><a class="btn peq" href="#/compras?m=${ym}">Ver compras</a></div>`, i === 0)).join("") || `<div class="vazio">Nada registrado em ${ano}.</div>`}` + nav("mais");
-  }
 
   /* ================= escolha de peças do estoque ================= */
   function escolherPeca(aoEscolher, { novo = false, comSaldo = true, titulo = "Peça do estoque", fora = "", so = () => true } = {}) {
@@ -531,7 +514,7 @@ export function criarGestao(k) {
       $("#lista").innerHTML = listaLonga(l.map(x => x[2]), 20) || `<div class="vazio">${k.VAZIO_IMG}${t ? "Nenhuma venda encontrada." : "Nenhuma venda neste mês. Toque em <b>+</b> para registrar."}</div>`;
     };
     $app.innerHTML = topo("Vendas", "#/inicio") + barraMes("vendas", ym) + `
-      <a class="card" href="#/lucro?a=${ym.slice(0, 4)}" style="display:block;color:inherit;text-decoration:none"><div class="entre"><div><div class="mut peq">Vendido no mês</div><span class="total">${reais(r.bruto)}</span></div>
+      <a class="card" href="#/faturamento?m=${ym}" style="display:block;color:inherit;text-decoration:none"><div class="entre"><div><div class="mut peq">Vendido no mês</div><span class="total">${reais(r.bruto)}</span></div>
         <div style="text-align:right"><div class="mut peq">Lucro</div><span class="total">${reais(r.lucro)}</span></div></div></a>
       <input class="busca" id="busca" type="search" placeholder="Buscar em todos os meses">
       <div class="lista" id="lista"></div>
@@ -540,7 +523,8 @@ export function criarGestao(k) {
     desenhar();
   }
 
-  /* ================= faturamento =================
+  /* ================= faturamento, lucro e saldo =================
+     Lucro = faturado − custo do que foi vendido − baixas. Saldo = faturado − compras do período.
      Faturado = vendas pela data da venda + OS pela data da entrega (igual ao "bruto" do resumo). Compras e custos não entram.
      "Falta receber" só olha as contas ligadas a essas vendas e OS; as contas avulsas e as da planilha ficam em Contas a receber. */
   function lancamentosFat(de, ate) {
@@ -570,9 +554,9 @@ export function criarGestao(k) {
       <div class="graf-cols">${cols.map(c => `<button type="button" data-nome="${c.nome}" data-valor="${reais(c.valor)}" aria-label="${c.nome}: ${reais(c.valor)}"><i style="height:${c.valor > 0 ? Math.max(2, c.valor / max * 100) : 0}%"></i></button>`).join("")}</div>
       <div class="graf-rot" aria-hidden="true">${cols.map((c, i) => `<span>${i % salto ? "" : c.curto}</span>`).join("")}</div></div>`;
   }
-  const partesFat = (l, campo) => {
+  const partesFat = (l, campo, lucros) => {
     const t = {}, total = soma(l, x => x.valor); for (const x of l) t[x[campo]] = (t[x[campo]] || 0) + x.valor;
-    return Object.entries(t).sort((a, b) => b[1] - a[1]).map(([n, v]) => `<div class="fatia"><div class="entre"><span>${esc(n)}</span><span><b>${reais(v)}</b> <span class="mut peq">${Math.round(v / total * 100)}%</span></span></div><div class="trilho"><i style="width:${Math.max(1, v / total * 100)}%"></i></div></div>`).join("");
+    return Object.entries(t).sort((a, b) => b[1] - a[1]).map(([n, v]) => `<div class="fatia"><div class="entre"><span>${esc(n)}</span><span><b>${reais(v)}</b> <span class="mut peq">${Math.round(v / total * 100)}%</span></span></div>${lucros ? `<div class="peq mut">lucro ${reais(lucros[n])}</div>` : ""}<div class="trilho"><i style="width:${Math.max(1, v / total * 100)}%"></i></div></div>`).join("");
   };
   function telaFaturamento(q) {
     const ehData = s => /^\d{4}-\d{2}-\d{2}$/.test(s || ""), agora = hoje(), anoAtual = agora.slice(0, 4);
@@ -593,17 +577,24 @@ export function criarGestao(k) {
     const t0 = antes ? soma(lancamentosFat(...antes), x => x.valor) : 0, dif = t0 ? Math.round((total - t0) / t0 * 100) : 0;
     const compara = !antes ? "" : !t0 ? `Nada faturado em ${nomeAntes}` : dif === 0 ? `Igual a ${nomeAntes} (${reais(t0)})` : `<b class="${dif > 0 ? "sobe" : "desce"}">${dif > 0 ? "▲" : "▼"} ${Math.abs(dif)}%</b> em relação a ${nomeAntes} (${reais(t0)})`;
     const avulsas = cent(soma(D.contas.filter(c => c.origem !== "venda" && c.origem !== "os"), aberto)); // não dá para saber de qual venda são
+    const noPeriodo = d => d >= de && d <= ate, r = resumo(noPeriodo), doQue = { mes: "do mês", ano: "do ano", periodo: "do período" }[modo];
+    const meses = cols[0].ym ? cols.map(c => [c, resumo(d => noPeriodo(d) && d.startsWith(c.ym))]).filter(([, x]) => x.n || x.compras).reverse() : [];
+    const conta = (titulo, valor, linhas, nota) => `<div class="card"><div class="mut peq">${titulo}</div><span class="total ${valor < 0 ? "desce" : ""}">${reais(valor)}</span>
+      <table class="tab peq">${linhas.map(([n, v]) => `<tr><td>${n}</td><td class="v">${reais(v)}</td></tr>`).join("")}</table><p class="peq mut" style="margin-bottom:0">${nota}</p></div>`;
     const chip = (m, href, t) => `<a class="chip ${modo === m ? "sel" : ""}" href="#/faturamento${href}" style="text-decoration:none">${t}</a>`;
-    $app.innerHTML = topo("Faturamento", "#/inicio") + `
+    $app.innerHTML = topo("Faturamento") + `
       <div class="chips">${chip("mes", "", "Mês")}${chip("ano", `?a=${anoAtual}`, "Ano")}${chip("periodo", `?de=${agora.slice(0, 8)}01&ate=${agora}`, "Escolher datas")}</div>${barra}
       <div class="card destaque"><div class="mut peq">Faturado no período</div><div class="grande">${reais(total)}</div>${compara ? `<div class="peq">${compara}</div>` : ""}
         <div class="trio"><div><div class="mut peq">Vendas e OS</div><b>${l.length}</b></div><div><div class="mut peq">Valor médio</div><b>${reais(l.length ? total / l.length : 0)}</b></div><div><div class="mut peq">Já recebido</div><b>${reais(total - falta)}</b></div><div><div class="mut peq">Falta receber</div><b>${reais(falta)}</b></div></div></div>
+      <div class="grade2 contas">${conta(`Lucro ${doQue}`, r.lucro, [["Faturado", r.bruto], ["− Custo do que foi vendido", r.custo], ...(r.baixas ? [["− Garantia, defeito e perda", r.baixas]] : [])], "Só conta o custo do que saiu.")}
+      ${conta(`Saldo ${doQue}`, r.saldo, [["Faturado", r.bruto], ["− Compras", r.compras]], `Conta todas as compras, inclusive ferramentas e o que ainda está no estoque.${modo === "ano" ? ` Desde o começo: ${reais(resumo("").saldo)}.` : ""}`)}</div>
       ${l.length ? `<div class="card"><h3>${cols[0].ym ? "Por mês" : cols[0].curto.length === 4 ? "Por ano" : "Por dia"}</h3>${graficoFat(cols)}</div>
-      <div class="card"><h3>Por categoria</h3>${partesFat(l, "cat")}</div>
+      <div class="card"><h3>Por categoria</h3>${partesFat(l, "cat", r.cat)}</div>
       <div class="card"><h3>Por forma de pagamento</h3>${partesFat(l, "forma")}</div>
-      ${cols[0].ym ? dobra("fat-meses", "Mês a mês", `${cols.filter(c => c.valor).length} com vendas`, `<table class="tab">${cols.filter(c => c.valor).reverse().map(c => `<tr><td><a href="#/faturamento?m=${c.ym}">${c.nome}</a></td><td class="v">${reais(c.valor)}</td></tr>`).join("")}</table>`, true) : ""}
       <h3>Vendas e OS do período</h3><div class="lista">${listaLonga(l.map(x => x.html()), 10)}</div>` : `<div class="vazio">${k.VAZIO_IMG}Nada faturado neste período.</div>`}
-      <p class="peq mut">Faturado é o valor das vendas e das OS entregues, antes de descontar custos e compras. O que sobra está em <a href="#/lucro?a=${ate.slice(0, 4)}">Lucro</a>.${avulsas > 0 ? ` "Falta receber" não inclui ${reais(avulsas)} de contas da planilha ou lançadas à mão, que estão em <a href="#/receber">Contas a receber</a>.` : ""}</p>` + nav("inicio");
+      ${meses.length ? `<h3 style="margin-top:14px">Mês a mês</h3><div class="lista">${meses.map(([c, x]) => `<a class="item" href="#/faturamento?m=${c.ym}"><div class="meio"><div class="l1">${c.nome}</div><div class="l2">lucro ${reais(x.lucro)} · saldo ${reais(x.saldo)}</div></div><b>${reais(x.bruto)}</b></a>`).join("")}</div>` : ""}
+      <div class="lin" style="margin-top:14px">${modo === "mes" ? `<a class="btn peq" href="#/vendas?m=${ym}">Ver vendas do mês</a><a class="btn peq" href="#/compras?m=${ym}">Ver compras do mês</a>` : ""}</div>
+      <p class="peq mut">Faturado é o valor das vendas e das OS entregues, antes de descontar custos e compras.${avulsas > 0 ? ` "Falta receber" não inclui ${reais(avulsas)} de contas da planilha ou lançadas à mão, que estão em <a href="#/receber">Contas a receber</a>.` : ""}</p>` + nav("faturamento");
     $app.querySelectorAll(".graf-cols button").forEach(b => b.onclick = b.onmouseenter = b.onfocus = () => {
       $(".graf-cols .sel")?.classList.remove("sel"); b.classList.add("sel");
       $(".graf-dica span").textContent = b.dataset.nome; $(".graf-dica b").textContent = b.dataset.valor;
@@ -1231,15 +1222,14 @@ export function criarGestao(k) {
     const ultCompras = D.compras.slice().sort((a, b) => b.data.localeCompare(a.data) || (b.criado || 0) - (a.criado || 0)).slice(0, 15).map(itemCompra);
     const bloco = (rt, nome, novo, total, l) => dobra("ini-" + rt, nome, `${reais(total)} no mês`, `<div class="lin" style="margin-bottom:10px"><a class="btn pri peq" href="#/${rt}/${novo}">+ Registrar</a><a class="btn peq" href="#/${rt}">Ver todas por mês</a></div>
         <div class="lista">${listaLonga(l, 5) || `<div class="mut">Nada registrado ainda.</div>`}</div>`);
-    return `<div class="par"><a class="card" href="#/faturamento"><div class="mut peq">Faturamento do mês ›</div><span class="total">${reais(r.bruto)}</span></a>
-        <a class="card" href="#/lucro"><div class="mut peq">Lucro do mês ›</div><span class="total">${reais(r.lucro)}</span></a></div>
+    return `<a class="card tres" href="#/faturamento"><span><span class="mut peq">Faturado no mês</span><b>${reais(r.bruto)}</b></span><span><span class="mut peq">Lucro do mês</span><b>${reais(r.lucro)}</b></span><span><span class="mut peq">Saldo do mês</span><b class="${r.saldo < 0 ? "desce" : ""}">${reais(r.saldo)}</b></span></a>
       ${recPerto.length ? `<h3>Compras recorrentes para registrar</h3><div class="lista" style="margin-bottom:14px">${recPerto.map(itemRecorrente).join("")}</div>` : ""}
       ${bloco("vendas", "Vendas", "nova", r.bruto, ultVendas)}
       ${bloco("compras", "Compras", "nova", r.compras, ultCompras)}
       ${perto.length ? `<h3>Para receber (vencidas e próximos 7 dias)</h3><div class="lista" style="margin-bottom:14px">${perto.map(itemConta).join("")}</div>` : ""}`;
   }
   function telaMais() {
-    const it = [["receber", "💰", "Contas a receber", `Faltam ${reais(soma(D.contas, aberto) + soma(osSemConta(), o => k.calc(o).total))}`], ["faturamento", "📊", "Faturamento", "Por dia, mês, ano ou datas"], ["lucro", "📈", "Lucro", "Por mês e por categoria"], ["clientes", "👥", "Clientes", `${k.clientes().length} cadastrados`], ["diagnostico", "🩺", "Guia de diagnóstico", "Causas prováveis e panic full"], ["montar", "🖥️", "Montar PC", "Calcular custo e preço"], ["importar", "📥", "Importar planilhas", "Vendas, compras, estoque e dívidas"], ["ajustes", "⚙️", "Ajustes", "Preços, textos, cópia de segurança"]];
+    const it = [["receber", "💰", "Contas a receber", `Faltam ${reais(soma(D.contas, aberto) + soma(osSemConta(), o => k.calc(o).total))}`], ["clientes", "👥", "Clientes", `${k.clientes().length} cadastrados`], ["diagnostico", "🩺", "Guia de diagnóstico", "Causas prováveis e panic full"], ["montar", "🖥️", "Montar PC", "Calcular custo e preço"], ["importar", "📥", "Importar planilhas", "Vendas, compras, estoque e dívidas"], ["ajustes", "⚙️", "Ajustes", "Preços, textos, cópia de segurança"]];
     $app.innerHTML = topo("Mais") + `<div class="lista">${it.map(([r, i, t, s]) => `<a class="item" href="#/${r}"><span style="font-size:24px">${i}</span><div class="meio"><div class="l1">${t}</div><div class="l2">${s}</div></div></a>`).join("")}</div>` + nav("mais");
   }
 
@@ -1300,7 +1290,7 @@ export function criarGestao(k) {
       try {
         // peças primeiro: se a internet cair no meio, é só importar de novo que entra o que faltou
         await gravar(["produtos", "movs", "vendas", "compras", "contas"].flatMap(c => novos[c].map(x => { const { semCategoria, ...d } = semId(x); return { t: "set", c, id: x.id, d }; })));
-        toast(`${n} registros importados`); ir("#/lucro");
+        toast(`${n} registros importados`); ir(`#/faturamento?a=${hoje().slice(0, 4)}`);
       } catch (x) { b.disabled = false; b.textContent = "Tentar de novo"; falha(x); }
     });
   }
@@ -1310,7 +1300,7 @@ export function criarGestao(k) {
   /* ================= rotas deste arquivo ================= */
   function abrir([a, b, c], q) {
     if (a === "mais") telaMais();
-    else if (a === "lucro") telaLucro(q);
+    else if (a === "lucro") trocarPara(`#/faturamento${/^\d{4}$/.test(q.get("a") || "") ? `?a=${q.get("a")}` : ""}`); // endereço antigo
     else if (a === "faturamento") telaFaturamento(q);
     else if (a === "importar") telaImportar();
     else if (a === "montar") telaMontar();

@@ -2,6 +2,7 @@
    O app.js chama criarGestao(k) passando o que este arquivo precisa (tela, banco, utilidades). */
 import { lerAbas, chaveProduto } from "./importar.js?v=2.0";
 import { CATS_ESTOQUE, CATS_COMPRA, TRABALHO, adivinhar, categoriaDe, categoriaCompra, referenciaCompra } from "./categorias.js?v=2.16";
+import { infoCap, arrumarCap, capacidadeDe, nomeTemCap, capFora, opcoesCap, deduzir, sugestoes } from "./pecas.js?v=2.19";
 
 export const CATEGORIAS = ["PC gamer", "Revenda", "Serviço", "Desenvolvimento"];
 const MOTIVOS = ["Garantia", "Defeito", "Perda"]; // baixas que descontam do lucro
@@ -92,8 +93,30 @@ export function criarGestao(k) {
   }
   /* marca do produto: campo opcional. Dois produtos podem ter o mesmo nome se a marca for diferente. */
   const marcaDe = p => String(p?.marca || "").trim() || "Sem marca";
-  const chaveMarca = (nome, marca) => chaveProduto(nome) + "|" + semAcento(marca).trim();
-  const nomeCompleto = p => p.marca && !semAcento(p.nome).includes(semAcento(p.marca).trim()) ? `${p.nome} ${p.marca}` : p.nome;
+  const comMarca = p => p.marca && !semAcento(p.nome).includes(semAcento(p.marca).trim()) ? `${p.nome} ${p.marca}` : p.nome;
+  const nomeCap = p => [p.nome, capFora(p)].filter(Boolean).join(" "); // a capacidade só é acrescentada quando o nome ainda não a traz
+  const nomeCompleto = p => [comMarca(p), capFora(p)].filter(Boolean).join(" ");
+  const marcaCap = p => [p.montagem ? "" : marcaDe(p), capFora(p)].filter(Boolean).join(" · ");
+  // mesmo produto = mesmo nome, mesma marca e mesma capacidade (a do campo ou, sem ele, a escrita no nome)
+  const chaveMarca = p => [chaveProduto(p.nome), semAcento(p.marca).trim(), semAcento(capacidadeDe(p)).replace(/\s/g, "")].join("|");
+  const marcasProprias = () => [...new Set(D.produtos.map(p => String(p.marca || "").trim()).filter(Boolean))];
+  const rotSug = s => [s.nome, s.marca, s.capacidade && !nomeTemCap(s.nome, s.capacidade) ? s.capacidade : ""].filter(Boolean).join(" · ");
+  /* campo de capacidade: aparece só nas categorias em que faz sentido, com as opções mais comuns para tocar.
+     Com um modelo conhecido no nome, as opções são as desse modelo. */
+  const campoCap = (valor, attrs = "") => `<div data-cap hidden><label></label><input data-c="capacidade" ${attrs} value="${esc(valor || "")}"><div class="chips quebra"></div></div>`;
+  function verCap(box, cat, nome) {
+    const info = infoCap(cat, nome), inp = box.querySelector("input"), v = arrumarCap(inp.value, cat, nome), ops = info ? opcoesCap(cat, nome) : [];
+    box.hidden = !info; if (!info) return;
+    const rot = `${info.rot} (opcional)`; box.querySelector("label").textContent = rot; inp.setAttribute("aria-label", rot);
+    inp.placeholder = `Ex.: ${ops[0] || "3110mAh"}`;
+    box.querySelector(".chips").innerHTML = ops.map(o => `<button type="button" class="chip ${o === v ? "sel" : ""}" data-op="${o}">${o}</button>`).join("");
+  }
+  // tocar numa opção preenche o campo; tocar de novo limpa
+  function tocarCap(e) {
+    const b = e.target.closest("[data-op]"); if (!b) return;
+    const inp = b.closest("[data-cap]").querySelector("input");
+    inp.value = b.classList.contains("sel") ? "" : b.dataset.op; inp.dispatchEvent(new Event("input", { bubbles: true }));
+  }
   const listaMarcas = id => `<datalist id="${id}">${[...new Map(D.produtos.filter(p => p.marca).map(p => [semAcento(p.marca).trim(), p.marca])).values()].sort((a, b) => a.localeCompare(b)).map(m => `<option value="${esc(m)}">`).join("")}</datalist>`;
 
   /* ================= produtos a chegar =================
@@ -109,18 +132,19 @@ export function criarGestao(k) {
      Sugestão inicial da opção: não para anúncio, assinatura (recorrente) nem peça de um conserto específico. */
   const costumaEstocar = (cat, ref, rec) => cat !== "Marketing" && cat !== TRABALHO && !rec && !(cat === "Reparo" && ref);
   const catDoProduto = (nome, catCompra) => { const g = adivinhar(nome); return g === "Outros" && catCompra === "Ferramenta" ? "Ferramentas" : g; };
-  // produto já cadastrado com esse nome e marca; sem marca digitada, vale também o único com o mesmo nome
-  function acharProduto(nome, marca = "") {
-    const igual = D.produtos.find(p => chaveMarca(p.nome, p.marca) === chaveMarca(nome, marca));
-    if (igual || semAcento(marca).trim()) return igual;
-    const l = D.produtos.filter(p => chaveProduto(p.nome) === chaveProduto(nome));
+  // produto já cadastrado com esse nome e marca; sem marca ou capacidade digitada, vale também o único que combina
+  function acharProduto(nome, marca = "", capacidade = "") {
+    const chave = chaveMarca({ nome, marca, capacidade }), igual = D.produtos.find(p => chaveMarca(p) === chave);
+    if (igual) return igual;
+    const m = semAcento(marca).trim(), cap = semAcento(capacidade);
+    const l = D.produtos.filter(p => chaveProduto(p.nome) === chaveProduto(nome) && (!m || semAcento(p.marca).trim() === m) && (!cap || semAcento(capacidadeDe(p)) === cap));
     return l.length === 1 ? l[0] : undefined;
   }
-  function opsChegadaSemPeca(c, nome, marca, q, data) {
-    const ja = acharProduto(nome, marca), produtoId = ja?.id || novoId("produtos"), qtd = c.qtd || 1;
+  function opsChegadaSemPeca(c, nome, marca, capacidade, q, data) {
+    const ja = acharProduto(nome, marca, capacidade), produtoId = ja?.id || novoId("produtos"), qtd = c.qtd || 1;
     const ops = opsChegada({ ...c, itens: [{ produtoId, nome: ja?.nome || nome, qtd, custoUn: c.valor / qtd }] }, [[0, q]], data);
     Object.assign(ops[0].d, { qtd, situacao: "", nota: "" });
-    return [...(ja ? [] : [{ t: "set", c: "produtos", id: produtoId, d: { nome, marca, condicao: "Novo", categoria: catDoProduto(nome, categoriaCompra(c)), criado: Date.now() } }]), ...ops];
+    return [...(ja ? [] : [{ t: "set", c: "produtos", id: produtoId, d: { nome, marca, capacidade, condicao: "Novo", categoria: catDoProduto(nome, categoriaCompra(c)), criado: Date.now() } }]), ...ops];
   }
   // tira q unidades do item n; se sobrar, o resto vira outro item no fim da lista (as posições não mudam)
   function separar(itens, n, q) {
@@ -219,12 +243,13 @@ export function criarGestao(k) {
       <div class="grade2">${i ? `<div><label for="q" id="rq"></label>${campoQtd(`id="q"`, valIn(i.qtd), { min: 0, max: i.qtd })}</div>` : ""}<div id="cd"><label for="d">Data</label><input id="d" type="date" value="${hoje()}"></div></div>
       ${i ? "" : `<div id="ce"><label class="check" style="margin-top:12px"><input type="checkbox" id="est" ${costumaEstocar(categoriaCompra(c), referenciaCompra(c), c.recorrente) ? "checked" : ""}> Colocar no estoque</label>
         <div id="ceCampos"><label for="en">Nome no estoque</label><input id="en" value="${esc(c.desc)}"><div class="grade2"><div><label for="em">Marca (opcional)</label><input id="em" list="dlmc" placeholder="Sem marca">${listaMarcas("dlmc")}</div>
+          ${campoCap("", `id="ecap"`)}
           <div><label for="q">Quantidade que chegou (de ${valIn(qtdCompra)})</label>${campoQtd(`id="q"`, valIn(qtdCompra), { max: qtdCompra })}</div></div><p class="peq mut" id="eja"></p></div></div>`}
       <div id="co"><label for="o" id="ro"></label><input id="o" value="${esc((i || c).nota || "")}"></div>
       ${outras.length ? `<label class="check" style="margin-top:12px" id="co2"><input type="checkbox" id="outras"> ${outras.length > 1 ? `Chegaram também as outras ${outras.length} peças` : "Chegou também a outra peça"} desta compra</label>` : ""}
       <p class="peq mut" id="dica"></p>
       <div class="acoes"><button class="btn pri" id="ok">Salvar</button>${i ? "" : `<button class="btn" id="abrir">Abrir a compra</button>`}<button class="btn" data-fechar>Cancelar</button></div>`, m => {
-      const el = s => m.querySelector(s), sit = () => el("#sit").value;
+      const el = s => m.querySelector(s), sit = () => el("#sit").value, mexeu = {};
       const ver = () => {
         const v = sit();
         if (i) { el("#rq").textContent = `${ROT[v]} (de ${valIn(i.qtd)})`; el("#q").value = valIn(v === "incompleto" ? Math.max(0, i.qtd - 1) : i.qtd); }
@@ -232,7 +257,12 @@ export function criarGestao(k) {
         el("#co").hidden = v === "ok" || v === "normal"; el("#ro").textContent = v === "incompleto" ? "O que faltou" : "Motivo (opcional)";
         if (!i) {
           el("#ce").hidden = v !== "ok" || soTrabalho; el("#ceCampos").hidden = !el("#est").checked;
-          const ja = acharProduto(el("#en").value, el("#em").value);
+          const nome = el("#en").value, cat = catDoProduto(nome, categoriaCompra(c));
+          // marca e capacidade vêm do nome até a pessoa mexer nelas; se o produto já existe com esse nome, nada é preenchido
+          const ded = acharProduto(nome) ? {} : deduzir(nome, marcasProprias());
+          if (!mexeu.em) el("#em").value = ded.marca || ""; if (!mexeu.ecap) el("#ecap").value = ded.capacidade || "";
+          verCap(el("[data-cap]"), cat, nome);
+          const ja = acharProduto(nome, el("#em").value, arrumarCap(el("#ecap").value, cat, nome));
           el("#eja").textContent = ja ? `"${nomeCompleto(ja)}" já está cadastrado, com ${valIn(est(ja.id).saldo)} em estoque. O que chegou vai somar nele. Se você já deu entrada desta compra à mão, desmarque "Colocar no estoque".` : "";
         }
         if (el("#co2")) el("#co2").hidden = v !== "ok";
@@ -242,7 +272,7 @@ export function criarGestao(k) {
           : v === "devolvido" ? `Não entra no estoque e o valor sai da compra. ${c.itens?.length > 1 ? "Os outros produtos desta compra continuam nela." : "Devolvendo tudo, a compra fica cancelada."} Dá para desfazer abrindo a compra.` : "Volta a ficar só como a chegar.";
       };
       el("#sit").onchange = ver; ver();
-      if (!i) { el("#est").onchange = ver; el("#en").oninput = el("#em").oninput = ver; }
+      if (!i) { el("#est").onchange = ver; el("#en").oninput = ver; ["em", "ecap"].forEach(x => { el("#" + x).oninput = () => { mexeu[x] = true; ver(); }; }); el("[data-cap]").onclick = tocarCap; }
       el("#abrir")?.addEventListener("click", () => { fecharModal(); ir(`#/compras/${c.id}`); });
       el("#ok").onclick = async ev => {
         const v = sit(), estocar = !i && v === "ok" && el("#est").checked, q = i || estocar ? numIn(el("#q").value) : 0, nota = el("#o").value.trim(), data = el("#d").value || hoje();
@@ -255,7 +285,7 @@ export function criarGestao(k) {
         try {
           if (v === "devolvido") return await devolver(c, n, q, m);
           if (v === "devolver" || v === "normal" || (v === "incompleto" && !i)) await gravar(opsMarcar(c, n, q, v === "normal" ? "" : v, v === "normal" ? "" : nota));
-          else if (estocar) await gravar(opsChegadaSemPeca(c, el("#en").value.trim(), el("#em").value.trim(), q, data));
+          else if (estocar) await gravar(opsChegadaSemPeca(c, el("#en").value.trim(), el("#em").value.trim(), arrumarCap(el("#ecap").value, catDoProduto(el("#en").value, categoriaCompra(c)), el("#en").value), q, data));
           else await gravar(opsChegada(c, i ? [[n, q], ...(v === "ok" && el("#outras")?.checked ? outras.map(x => [x.n, x.i.qtd]) : [])] : [], data, v === "incompleto" ? { nota } : null));
           fecharModal(); toast(v === "devolver" ? "Marcado para devolver" : v === "incompleto" ? "Marcado como incompleto" : v === "normal" ? "Marcação retirada" : i || estocar ? "Entrou no estoque" : "Marcado como entregue");
         } catch (x) { ev.target.disabled = false; falha(x); }
@@ -274,7 +304,7 @@ export function criarGestao(k) {
     const pc = D.movs.find(x => x.origem === "montagem" && x.tipo === "entrada" && x.origemId === m.origemId);
     if (pc) ops.push({ t: "upd", c: "movs", id: pc.id, d: { valorUn: Math.max(0, cent(pc.valorUn - q * (m.custoUn ?? est(m.produtoId).medio) / (pc.qtd || 1))) } });
     if (dono?.obs && peca) { // a lista de peças escrita na observação do PC acompanha
-      const nomes = [peca.nome, nomeCompleto(peca)], l = dono.obs.split("; "), n = l.findIndex(x => nomes.some(y => x === `${m.qtd}x ${y}`));
+      const nomes = [peca.nome, comMarca(peca), nomeCompleto(peca)], l = dono.obs.split("; "), n = l.findIndex(x => nomes.some(y => x === `${m.qtd}x ${y}`));
       if (n >= 0) { if (resto > 0) l[n] = l[n].replace(/^[\d.]+x/, `${resto}x`); else l.splice(n, 1); ops.push({ t: "upd", c: "produtos", id: dono.id, d: { obs: l.join("; ") } }); }
     }
     return ops;
@@ -369,20 +399,21 @@ export function criarGestao(k) {
   function escolherPeca(aoEscolher, { novo = false, comSaldo = true, titulo = "Peça do estoque", fora = "", so = () => true } = {}) {
     modal(`<h2>${titulo}</h2><input id="bp" type="search" placeholder="Buscar peça"><div class="lista" id="lp" style="margin-top:10px"></div>
       <div class="acoes"><button type="button" class="btn" data-fechar>Fechar</button></div>`, m => {
-      const inp = m.querySelector("#bp"), lp = m.querySelector("#lp"), vinc = vinculos();
+      const inp = m.querySelector("#bp"), lp = m.querySelector("#lp"), vinc = vinculos(); let sug = [];
       const des = () => {
         const t = semAcento(inp.value.trim()).split(/\s+/).filter(Boolean);
-        const l = D.produtos.filter(p => p.id !== fora && so(p) && t.every(x => semAcento(p.nome + " " + marcaDe(p)).includes(x))).map(p => [p, est(p.id), vinc.get(p.id) || []])
+        const l = D.produtos.filter(p => p.id !== fora && so(p) && t.every(x => semAcento([p.nome, marcaDe(p), capacidadeDe(p)].join(" ")).includes(x))).map(p => [p, est(p.id), vinc.get(p.id) || []])
           .filter(([, e, v]) => !comSaldo || e.saldo > 0 || v.length).sort((a, b) => (b[1].saldo > 0) - (a[1].saldo > 0)).slice(0, 80); // disponíveis primeiro
-        lp.innerHTML = l.map(([p, e, v]) => `<button type="button" class="item ${comSaldo && e.saldo <= 0 ? "presa" : ""}" data-p="${p.id}" ${comSaldo && e.saldo <= 0 ? "disabled" : ""} style="text-align:left;font:inherit"><div class="meio"><div class="l1">${esc(p.nome)}</div><div class="l2">${esc([p.montagem ? "" : marcaDe(p), p.condicao].filter(Boolean).join(" · "))} · custo ${reais(e.medio)}</div>${linhaPresa(v, e.saldo)}</div><b>${comSaldo && e.saldo <= 0 ? disponiveis(0) : v.length ? disponiveis(e.saldo) : `${e.saldo} un.`}</b></button>`).join("")
-          + (novo && inp.value.trim() ? `<button type="button" class="btn" id="np">+ Cadastrar "${esc(inp.value.trim())}"</button>` : "")
+        lp.innerHTML = l.map(([p, e, v]) => `<button type="button" class="item ${comSaldo && e.saldo <= 0 ? "presa" : ""}" data-p="${p.id}" ${comSaldo && e.saldo <= 0 ? "disabled" : ""} style="text-align:left;font:inherit"><div class="meio"><div class="l1">${esc(p.nome)}</div><div class="l2">${esc([marcaCap(p), p.condicao].filter(Boolean).join(" · "))} · custo ${reais(e.medio)}</div>${linhaPresa(v, e.saldo)}</div><b>${comSaldo && e.saldo <= 0 ? disponiveis(0) : v.length ? disponiveis(e.saldo) : `${e.saldo} un.`}</b></button>`).join("")
+          + (novo && inp.value.trim() ? `<button type="button" class="btn" id="np">+ Cadastrar "${esc(inp.value.trim())}"</button>` + (sug = sugestoes(inp.value, "", [])).map((s, n) => `<button type="button" class="btn" data-sug="${n}">+ ${esc(rotSug(s))}</button>`).join("") : "")
           || `<p class="mut">${novo ? "Digite o nome para buscar ou cadastrar." : "Nada com saldo encontrado. Se ainda não está no estoque, cadastre primeiro pelo + do Estoque."}</p>`;
       };
       inp.oninput = des; des(); inp.focus();
       lp.onclick = e => {
-        const b = e.target.closest("[data-p]"), n = e.target.closest("#np");
+        const b = e.target.closest("[data-p]"), n = e.target.closest("#np"), g = e.target.closest("[data-sug]");
         if (b) { const p = porId("produtos", b.dataset.p); fecharModal(); aoEscolher(p, est(p.id)); }
-        else if (n) { const nome = inp.value.trim(); fecharModal(); aoEscolher({ id: "", nome, condicao: "Novo", marca: "" }, { medio: 0, saldo: 0 }); }
+        else if (n) { const nome = inp.value.trim(); fecharModal(); aoEscolher({ id: "", nome, condicao: "Novo", ...deduzir(nome, marcasProprias()) }, { medio: 0, saldo: 0 }); }
+        else if (g) { fecharModal(); aoEscolher({ id: "", condicao: "Novo", ...sug[+g.dataset.sug] }, { medio: 0, saldo: 0 }); }
       };
     });
   }
@@ -431,6 +462,7 @@ export function criarGestao(k) {
       if (av) av.textContent = total > 0 && (pecas > total + 0.05 || (soma(itens, i => i.qtd) >= Q && total - pecas > 0.05)) ? `As peças somam ${reais(pecas)}, mas a compra foi de ${reais(total)}.` : "";
       const b = caixa.querySelector("#igual"); if (b) b.hidden = !fixas.length;
     }
+    const capItem = n => { const inp = el(n, "capacidade"), i = itens[n]; if (inp) verCap(inp.closest("[data-cap]"), i.categoria || adivinhar(i.nome), i.nome); };
     function acertarQtd() { // a quantidade da compra acompanha as peças, e nunca fica menor que a soma delas
       const s = soma(itens, i => i.qtd);
       if (s > qtdCompra() || (itens.length && !qtdDefinida)) inpQtd.value = valIn(s);
@@ -443,19 +475,20 @@ export function criarGestao(k) {
           <div><label style="margin-top:0">Valor total desta peça</label><input data-n="${n}" data-c="tot" inputmode="decimal" value="${valIn(i.tot)}"></div>
           ${i.produtoId ? "" : `<div><label style="margin-top:0">Marca (opcional)</label><input data-n="${n}" data-c="marca" list="dlm" value="${esc(i.marca || "")}" placeholder="Sem marca"></div>
           <div><label style="margin-top:0">Condição</label><select data-n="${n}" data-c="condicao">${["Novo", "Usado"].map(c => `<option ${i.condicao === c ? "selected" : ""}>${c}</option>`).join("")}</select></div>
-          <div><label style="margin-top:0">Categoria</label><select data-n="${n}" data-c="categoria">${opcoesCat(i.categoria || adivinhar(i.nome))}</select></div>`}</div>
+          <div><label style="margin-top:0">Categoria</label><select data-n="${n}" data-c="categoria">${opcoesCat(i.categoria || adivinhar(i.nome))}</select></div>${campoCap(i.capacidade, `data-n="${n}"`)}`}</div>${i.produtoId && porId("produtos", i.produtoId) ? `<div class="peq mut">${esc(marcaCap(porId("produtos", i.produtoId)))}</div>` : ""}
         <div class="peq mut" data-un="${n}" style="margin-top:4px"></div>
         ${i.chegouEm ? `<div class="peq" style="margin-top:4px">✓ Chegou em ${dataBR(i.chegouEm)}${desfazer ? ` <button type="button" class="btn peq" data-desf="${n}">Desfazer chegada</button>` : ""}</div>` : i.situacao ? `<div class="peq" style="margin-top:4px">${SITUACOES[i.situacao]}${i.nota ? ": " + esc(i.nota) : ""}</div>` : ""}</div>`).join("")
         + `<div class="peq" id="avEnt" style="color:#fca5a5;margin-top:6px"></div><button type="button" class="btn peq" id="igual" hidden style="margin-top:6px">Dividir por igual</button>`;
-      calcular(); mudou();
+      itens.forEach((_, n) => capItem(n)); calcular(); mudou();
     }
     caixa.addEventListener("input", e => {
       const { n, c } = e.target.dataset, i = itens[n]; if (!c) return;
-      if (["condicao", "categoria", "marca"].includes(c)) { i[c] = e.target.value; return; }
+      if (["condicao", "categoria", "marca", "capacidade"].includes(c)) { i[c] = e.target.value; if (c === "categoria" || c === "capacidade") capItem(n); return; }
       i[c] = numIn(e.target.value); if (c === "tot") i.manual = true; else { i.qtdManual = true; acertarQtd(); }
       calcular();
     });
     caixa.addEventListener("click", e => {
+      tocarCap(e);
       const b = e.target.closest("[data-rem]"), volta = e.target.closest("[data-desf]");
       if (b) { itens.splice(+b.dataset.rem, 1); acertarQtd(); desenhar(); }
       else if (volta) { itens[volta.dataset.desf].chegouEm = ""; desenhar(); }
@@ -477,7 +510,7 @@ export function criarGestao(k) {
       adicionar: () => escolherPeca(p => {
         const ja = p.id && itens.find(i => i.produtoId === p.id && !i.chegouEm && !i.situacao);
         if (ja) { ja.qtd++; ja.qtdManual = true; }
-        else itens.push({ produtoId: p.id, nome: p.nome, marca: p.marca || "", condicao: p.condicao || "Novo", qtd: itens.length ? 1 : qtdCompra() || 1, custoUn: 0, tot: 0 });
+        else itens.push({ produtoId: p.id, nome: p.nome, marca: p.marca || "", capacidade: p.capacidade || "", ...(p.id ? {} : { categoria: p.categoria }), condicao: p.condicao || "Novo", qtd: itens.length ? 1 : qtdCompra() || 1, custoUn: 0, tot: 0 });
         acertarQtd(); desenhar();
       }, { novo: true, comSaldo: false })
     };
@@ -791,11 +824,12 @@ export function criarGestao(k) {
           usados.push({ produtoId: ja?.id || "", nome: ja?.nome || nome, condicao: "Novo", categoria: catDoProduto(nome, $("#cat").value), qtd, custoUn: numIn($("#valor").value) / qtd });
         }
         for (const i of usados) if (!i.produtoId) {
-          const chave = chaveMarca(i.nome, i.marca), ja = D.produtos.find(p => chaveMarca(p.nome, p.marca) === chave);
-          const igual = ja ? { produtoId: ja.id } : usados.find(x => x !== i && x.novo && chaveMarca(x.nome, x.marca) === chave);
+          i.categoria = i.categoria || adivinhar(i.nome); i.capacidade = arrumarCap(i.capacidade, i.categoria, i.nome);
+          const chave = chaveMarca(i), ja = D.produtos.find(p => chaveMarca(p) === chave);
+          const igual = ja ? { produtoId: ja.id } : usados.find(x => x !== i && x.novo && chaveMarca(x) === chave);
           if (igual) { i.produtoId = igual.produtoId; continue; }
           i.novo = true;
-          i.produtoId = novoId("produtos"); ops.push({ t: "set", c: "produtos", id: i.produtoId, d: { nome: i.nome, marca: (i.marca || "").trim(), condicao: i.condicao, categoria: i.categoria || adivinhar(i.nome), criado: Date.now() } });
+          i.produtoId = novoId("produtos"); ops.push({ t: "set", c: "produtos", id: i.produtoId, d: { nome: i.nome, marca: (i.marca || "").trim(), capacidade: i.capacidade, condicao: i.condicao, categoria: i.categoria, criado: Date.now() } });
         }
         // o que estava a chegar e foi marcado agora entra com a data de hoje; desmarcar uma compra entregue devolve tudo para "a chegar"
         for (const i of usados) if (chegou) { semMarcacao(i); if (c?.chegou === false && !i.chegouEm) i.chegouEm = hoje(); } else if (c && c.chegou !== false) i.chegouEm = "";
@@ -834,16 +868,16 @@ export function criarGestao(k) {
     const baixas = D.movs.filter(m => m.motivo).sort((a, b) => b.data.localeCompare(a.data) || (b.criado || 0) - (a.criado || 0));
     const linhas = D.produtos.map(p => {
       const cat = categoriaDe(p), em = vinc.get(p.id) || [];
-      return { p, e: est(p.id), cat, em, texto: semAcento([p.nome, marcaDe(p), p.condicao, cat, dentro.get(p.id) || ""].join(" ")) };
+      return { p, e: est(p.id), cat, em, texto: semAcento([p.nome, marcaDe(p), capacidadeDe(p), p.condicao, cat, dentro.get(p.id) || ""].join(" ")) };
     });
-    const linha = ({ p, e, em }) => `<a class="item ${em.length && e.saldo <= 0 ? "presa" : ""}" href="#/estoque/${p.id}"><div class="num">${e.saldo}</div><div class="meio"><div class="l1">${esc(p.nome)}</div><div class="l2">${esc([p.montagem ? "" : marcaDe(p), p.condicao].filter(Boolean).join(" · "))} · custo médio ${reais(e.medio)}</div>
+    const linha = ({ p, e, em }) => `<a class="item ${em.length && e.saldo <= 0 ? "presa" : ""}" href="#/estoque/${p.id}"><div class="num">${e.saldo}</div><div class="meio"><div class="l1">${esc(p.nome)}</div><div class="l2">${esc([marcaCap(p), p.condicao].filter(Boolean).join(" · "))} · custo médio ${reais(e.medio)}</div>
       ${linhaPresa(em, e.saldo)}</div><b>${reais(e.total)}</b></a>`;
     const prazo = devolviveis(), vindo = aChegar().map(x => ({ ...x, p: porId("produtos", x.i.produtoId) }));
     const dias = iso => { const n = Math.round((parseIso(hoje()) - parseIso(iso)) / 864e5); return n > 0 ? ` · há ${n} ${n > 1 ? "dias" : "dia"}` : ""; };
-    const linhaVindo = ({ c, i, n, p }) => `<div class="item" style="cursor:default"><div class="num">${valIn(i.qtd)}</div><a class="meio" href="#/compras/${c.id}" style="color:inherit;text-decoration:none"><div class="l1">${esc(p?.nome || i.nome)}</div><div class="l2">${p ? esc(marcaDe(p)) + " · " : ""}${reais(i.qtd * i.custoUn)}</div>${i.situacao ? `<div class="l2 no-pc">${SITUACOES[i.situacao]}${i.nota ? ": " + esc(i.nota) : ""}</div>` : ""}<div class="l2">Comprado em ${dataBR(c.data)}${dias(c.data)}</div>${c.local ? `<div class="l2">Local: ${esc(c.local)}</div>` : ""}</a><button class="btn peq pri" data-chegou="${c.id}" data-n="${n}">${i.situacao ? "Resolver" : "Chegou"}</button></div>`;
+    const linhaVindo = ({ c, i, n, p }) => `<div class="item" style="cursor:default"><div class="num">${valIn(i.qtd)}</div><a class="meio" href="#/compras/${c.id}" style="color:inherit;text-decoration:none"><div class="l1">${esc(p?.nome || i.nome)}</div><div class="l2">${p ? esc(marcaCap(p)) + " · " : ""}${reais(i.qtd * i.custoUn)}</div>${i.situacao ? `<div class="l2 no-pc">${SITUACOES[i.situacao]}${i.nota ? ": " + esc(i.nota) : ""}</div>` : ""}<div class="l2">Comprado em ${dataBR(c.data)}${dias(c.data)}</div>${c.local ? `<div class="l2">Local: ${esc(c.local)}</div>` : ""}</a><button class="btn peq pri" data-chegou="${c.id}" data-n="${n}">${i.situacao ? "Resolver" : "Chegou"}</button></div>`;
     const desenhar = () => {
       const t = semAcento(busca.trim()).split(/\s+/).filter(Boolean);
-      const v = vindo.filter(({ c, i, p }) => { const texto = semAcento([p?.nome || i.nome, p ? marcaDe(p) : "", c.desc, c.local, SITUACOES[i.situacao], i.nota].join(" ")); return t.every(x => texto.includes(x)); });
+      const v = vindo.filter(({ c, i, p }) => { const texto = semAcento([p?.nome || i.nome, p ? marcaDe(p) + " " + capacidadeDe(p) : "", c.desc, c.local, SITUACOES[i.situacao], i.nota].join(" ")); return t.every(x => texto.includes(x)); });
       $("#chegar").innerHTML = t.length && !v.length ? "" : dobra("est-chegar", "🚚 Produtos a chegar", v.length ? `${valIn(soma(v, x => x.i.qtd))} un. · ${reais(soma(v, x => x.i.qtd * x.i.custoUn))}` : "nenhum",
         v.length ? `<div class="lista">${listaLonga(v.map(linhaVindo), 10)}</div>` : `<p class="peq mut">Nada a caminho. Uma compra aparece aqui enquanto "O produto já chegou" não estiver marcado nela.</p>`, v.length > 0);
       // a peça que está dentro de outro produto aparece mesmo com saldo zero, marcada como bloqueada
@@ -877,23 +911,57 @@ export function criarGestao(k) {
     if (id && !p) return ir("#/estoque");
     k.editando(true);
     $app.innerHTML = topo(p ? "Editar peça" : "Nova peça", p ? `#/estoque/${p.id}` : "#/estoque") + `<form id="f" class="card" autocomplete="off">
-      <label for="nome">Nome</label><input id="nome" required value="${esc(p?.nome || "")}">
+      <label for="nome">Nome ou modelo</label><input id="nome" required value="${esc(p?.nome || "")}" placeholder="Ex.: SSD A400, RTX 3060, iPhone 13">
       <label for="marca">Marca (opcional)</label><input id="marca" list="dlm" value="${esc(p?.marca || "")}" placeholder="Sem marca">${listaMarcas("dlm")}
+      <div id="sug"></div>
       <label for="cond">Condição</label><select id="cond">${["Novo", "Usado", ...(p?.montagem ? ["Montado"] : [])].map(c => `<option ${p?.condicao === c ? "selected" : ""}>${c}</option>`).join("")}</select>
       <label for="cat">Categoria</label><select id="cat">${opcoesCat(p ? categoriaDe(p) : "Outros")}</select>
+      ${p?.montagem ? "" : campoCap(capacidadeDe(p), `id="cap"`)}<p class="peq" id="eja" style="margin:8px 0 0"></p>
       ${p?.montagem ? `<label class="check" style="margin-top:12px"><input type="checkbox" id="vinc" ${p.vinculado !== false ? "checked" : ""}> Mostrar este PC ao pesquisar as peças dele</label>` : ""}
       ${p ? "" : `<div class="grade2"><div><label for="qtd">Quantidade que já tem</label>${campoQtd(`id="qtd"`, 1, { min: 0 })}</div><div><label for="vu">Custo por unidade</label><input id="vu" inputmode="decimal" placeholder="0,00"></div></div>
         <p class="peq mut">Se for uma compra de agora, registre em Compras: ela já dá a entrada aqui.</p>`}
       <label for="obs">Observação</label><input id="obs" value="${esc(p?.obs || "")}">
       <button class="btn pri bloco" type="submit" style="margin-top:14px">Salvar</button></form>`;
     let escolheu = !!p;
-    $("#cat").onchange = () => { escolheu = true; };
-    $("#nome").oninput = e => { if (!escolheu) $("#cat").value = adivinhar(e.target.value); };
+    /* Autopreenchimento: o nome digitado preenche categoria, marca e capacidade, até a pessoa mexer em cada uma.
+       As sugestões (produtos já cadastrados e modelos conhecidos) preenchem tudo de uma vez. Ao editar, só as sugestões agem. */
+    const mexeu = { marca: !!p, cap: !!p }, caixaCap = $("[data-cap]"); let lista = [];
+    const capForm = () => caixaCap ? arrumarCap($("#cap").value, $("#cat").value, $("#nome").value) : "";
+    const ver = () => {
+      if (caixaCap) verCap(caixaCap, $("#cat").value, $("#nome").value);
+      const chave = chaveMarca({ nome: $("#nome").value, marca: $("#marca").value, capacidade: capForm() }), ja = !p && $("#nome").value.trim() && D.produtos.find(x => chaveMarca(x) === chave);
+      $("#eja").innerHTML = ja ? `Este produto já está cadastrado, com ${valIn(est(ja.id).saldo)} em estoque. <a href="#/estoque/${ja.id}">Abrir o produto</a>${caixaCap.hidden ? "" : " ou mude a capacidade para cadastrar outro."}` : "";
+    };
+    const sugerir = () => {
+      lista = p?.montagem ? [] : sugestoes($("#nome").value, $("#marca").value, D.produtos.filter(x => x.id !== id));
+      $("#sug").innerHTML = lista.length ? `<div class="peq mut" style="margin-top:8px">Toque para preencher:</div><div class="chips quebra" style="margin-top:4px">${lista.map((s, n) => `<button type="button" class="chip" data-sug="${n}">${s.meu ? "📦 " : ""}${esc(rotSug(s))}</button>`).join("")}</div>` : "";
+    };
+    $("#sug").onclick = e => {
+      const b = e.target.closest("[data-sug]"); if (!b) return;
+      const s = lista[+b.dataset.sug];
+      $("#nome").value = s.nome; $("#cat").value = s.categoria; escolheu = true;
+      if (s.marca) { $("#marca").value = s.marca; mexeu.marca = true; }
+      if (s.capacidade || !p) $("#cap").value = s.capacidade;
+      if (s.capacidade) mexeu.cap = true;
+      if (s.meu && !p && s.condicao) $("#cond").value = s.condicao;
+      $("#sug").innerHTML = ""; ver();
+    };
+    $("#cat").onchange = () => { escolheu = true; ver(); };
+    $("#marca").oninput = () => { mexeu.marca = true; sugerir(); ver(); };
+    if (caixaCap) { $("#cap").oninput = () => { mexeu.cap = true; ver(); }; caixaCap.onclick = tocarCap; }
+    $("#nome").oninput = e => {
+      const d = deduzir(e.target.value, marcasProprias());
+      if (!escolheu) $("#cat").value = d.categoria;
+      if (!mexeu.marca) $("#marca").value = d.marca;
+      if (!mexeu.cap) $("#cap").value = d.capacidade;
+      sugerir(); ver();
+    };
+    ver();
     $("#f").onsubmit = async ev => {
       ev.preventDefault();
-      const d = { nome: $("#nome").value.trim(), marca: $("#marca").value.trim(), condicao: $("#cond").value, categoria: $("#cat").value, obs: $("#obs").value.trim() };
+      const d = { nome: $("#nome").value.trim(), marca: $("#marca").value.trim(), capacidade: capForm(), condicao: $("#cond").value, categoria: $("#cat").value, obs: $("#obs").value.trim() };
       if (p?.montagem) d.vinculado = $("#vinc").checked;
-      if (D.produtos.some(x => x.id !== id && chaveMarca(x.nome, x.marca) === chaveMarca(d.nome, d.marca))) return toast("Já existe uma peça com esse nome e essa marca");
+      if (D.produtos.some(x => x.id !== id && chaveMarca(x) === chaveMarca(d))) return toast("Já existe uma peça com esse nome, essa marca e essa capacidade");
       const btn = ev.submitter; if (btn) btn.disabled = true;
       try {
         const pid = id || novoId("produtos"), ops = [p ? { t: "upd", c: "produtos", id: pid, d } : { t: "set", c: "produtos", id: pid, d: { ...d, criado: Date.now() } }];
@@ -933,12 +1001,12 @@ export function criarGestao(k) {
     $app.innerHTML = topo(esc(p.nome), "#/estoque") + `<div class="card"><h2>${esc(p.nome)}</h2>
       <div class="grade2"><div class="dado"><div class="r">Em estoque</div><span class="total">${em.length ? disponiveis(e.saldo) : `${e.saldo} un.`}</span>${em.length ? `<div class="peq no-pc">🔒 ${nPresas(em)} ${nPresas(em) > 1 ? "vinculadas" : "vinculada"}</div>` : ""}${sep ? `<div class="peq mut">${sep} separada(s) para OS aprovada</div>` : ""}${vem ? `<div class="peq mut">🚚 ${valIn(vem)} a chegar</div>` : ""}${volta ? `<div class="peq mut">↩️ ${valIn(volta)} para devolver</div>` : ""}</div>
         <div class="dado"><div class="r">Custo médio · valor total</div><b>${reais(e.medio)}</b> · ${reais(e.total)}</div>
-        <div class="dado"><div class="r">${p.montagem ? "" : "Marca · "}Categoria · condição</div>${p.montagem ? "" : esc(marcaDe(p)) + " · "}${esc(categoriaDe(p))} · ${esc(p.condicao || "-")}</div><div class="dado"><div class="r">Entraram / saíram</div>${e.ent} / ${e.sai}</div></div>
+        <div class="dado"><div class="r">${p.montagem ? "" : "Marca · "}Categoria · condição</div>${p.montagem ? "" : esc(marcaDe(p)) + " · "}${esc(categoriaDe(p))} · ${esc(p.condicao || "-")}</div>${capacidadeDe(p) ? `<div class="dado"><div class="r">${infoCap(categoriaDe(p), p.nome)?.rot || "Capacidade"}</div><b>${esc(capacidadeDe(p))}</b></div>` : ""}<div class="dado"><div class="r">Entraram / saíram</div>${e.ent} / ${e.sai}</div></div>
       ${em.length ? `<div class="dado"><div class="r">🔒 Vinculada: está dentro de</div>${em.map(x => `<div class="entre" style="margin-top:6px"><span>🔗 ${x.qtd} un. em <a href="#/estoque/${x.dono.id}">${esc(x.dono.nome)}</a>${est(x.dono.id).saldo > 0 ? "" : `<div class="peq mut">Desvincule antes este produto do outro em que ele está.</div>`}</span>${est(x.dono.id).saldo > 0 ? `<button class="btn peq" data-desvincular="${x.mov.id}">Desvincular</button>` : ""}</div>`).join("")}</div>` : ""}
       ${p.obs && !pecas.length ? `<div class="dado"><div class="r">Observação</div><div class="longo">${esc(p.obs)}</div></div>` : ""}
       <div class="acoes">${e.saldo > 0 ? `<button class="btn pri" id="vender">Vender</button>` : ""}<button class="btn" id="ajustar">Ajustar quantidade</button><button class="btn ok" data-mov="entrada">+ Entrada</button><button class="btn" data-mov="saida" ${e.saldo > 0 ? "" : "disabled"}>− Dar baixa</button>${e.saldo > 0 ? `<button class="btn" id="vincA">Colocar em outro produto</button><button class="btn" id="vincDe">Adicionar peça neste</button>` : ""}<a class="btn" href="#/estoque/${id}/editar">Editar</a>
         ${podeDesmontar ? `<button class="btn" id="desmontar">Desmontar PC</button>` : ""}</div></div>
-      ${pecas.length ? dobra("pc-" + id, `Peças dentro dele (${pecas.length})`, "", `<div class="lista">${pecas.map(m => { const x = porId("produtos", m.produtoId); return `<a class="item" href="#/estoque/${m.produtoId}"><div class="num">${m.qtd}</div><div class="meio"><div class="l1">${esc(x?.nome || "Peça excluída")}</div><div class="l2">${x ? esc(categoriaDe(x)) : ""}</div></div>${e.saldo > 0 ? `<button class="btn peq" data-desvincular="${m.id}">Desvincular</button>` : ""}</a>`; }).join("")}</div>`, true) : ""}
+      ${pecas.length ? dobra("pc-" + id, `Peças dentro dele (${pecas.length})`, "", `<div class="lista">${pecas.map(m => { const x = porId("produtos", m.produtoId); return `<a class="item" href="#/estoque/${m.produtoId}"><div class="num">${m.qtd}</div><div class="meio"><div class="l1">${esc(x?.nome || "Peça excluída")}</div><div class="l2">${x ? esc([categoriaDe(x), capFora(x)].filter(Boolean).join(" · ")) : ""}</div></div>${e.saldo > 0 ? `<button class="btn peq" data-desvincular="${m.id}">Desvincular</button>` : ""}</a>`; }).join("")}</div>`, true) : ""}
       ${prazo.length ? `<h3>Dentro do prazo de devolução</h3><div class="lista" id="prazo" style="margin-bottom:14px">${prazo.map(linhaDevolver).join("")}</div>` : ""}
       <h3>Movimentações (${movs.length})</h3><div class="lista">${listaLonga(movs.map(m => { const h = link(m); return `<${h ? `a href="${h}"` : "div"} class="item" style="${h ? "" : "cursor:default"}"><span class="tag ${m.tipo === "entrada" ? "st-pronto" : m.tipo === "custo" ? "" : "st-peca"}">${m.tipo === "custo" ? "🔗" : (m.tipo === "entrada" ? "+" : "−") + m.qtd}</span>
         <div class="meio"><div class="l1">${dataBR(m.data)}${m.tipo === "entrada" ? " · " + reais(m.valorUn) + " cada" : ""}</div><div class="l2">${esc([m.motivo, m.obs].filter(Boolean).join(" · ") || (m.tipo === "entrada" ? "Entrada" : "Saída"))}</div></div>
@@ -1002,7 +1070,7 @@ export function criarGestao(k) {
     const guardar = () => { clearTimeout(timer); timer = null; const d = pend; pend = {}; return Object.keys(d).length ? gravar([{ t: "upd", c: "inventarios", id: inv.id, d }]) : Promise.resolve(); };
     const marcar = (id, c) => { if (c) cont[id] = c; else delete cont[id]; pend[`contagem.${id}`] = c; clearTimeout(timer); timer = setTimeout(() => guardar().catch(falha), 500); };
     const estado = c => !c ? "" : difInv(c) ? `<span style="color:#fcd34d">✓ Vai ajustar: de ${valIn(c.app)} para ${valIn(c.q)}</span>` : `<span style="color:#86efac">✓ Confere</span>`;
-    const linha = ({ p, saldo, em }) => { const c = cont[p.id]; return `<div class="item" data-inv="${p.id}" style="cursor:default;flex-wrap:wrap"><div class="meio" style="flex-basis:100%"><div class="l1">${esc(p.nome)}</div><div class="l2">${esc([p.montagem ? "" : marcaDe(p), p.condicao].filter(Boolean).join(" · "))} · no app: <b>${valIn(c ? c.app : saldo)}</b></div>
+    const linha = ({ p, saldo, em }) => { const c = cont[p.id]; return `<div class="item" data-inv="${p.id}" style="cursor:default;flex-wrap:wrap"><div class="meio" style="flex-basis:100%"><div class="l1">${esc(p.nome)}</div><div class="l2">${esc([marcaCap(p), p.condicao].filter(Boolean).join(" · "))} · no app: <b>${valIn(c ? c.app : saldo)}</b></div>
       ${em.map(x => `<div class="l2 no-pc">🔒 ${valIn(x.qtd)} em ${esc(x.dono.nome)}: não conte</div>`).join("")}<div class="peq" data-estado>${estado(c)}</div></div>
       <div style="flex:1;min-width:150px">${campoQtd(`data-q aria-label="Quantidade contada"`, valIn(c ? c.q : Math.max(0, saldo)), { min: 0 })}</div><button type="button" class="btn ${c ? "" : "pri"}" data-ok>${c ? "Desfazer" : "Confere"}</button></div>`; };
     const cabecalho = () => {
@@ -1012,7 +1080,7 @@ export function criarGestao(k) {
     };
     const desenhar = () => {
       const t = semAcento(busca.trim()).split(/\s+/).filter(Boolean);
-      const passa = x => (filtro === "todos" || (filtro === "falta") === !cont[x.p.id]) && t.every(y => semAcento([x.p.nome, marcaDe(x.p), x.p.condicao, x.cat].join(" ")).includes(y));
+      const passa = x => (filtro === "todos" || (filtro === "falta") === !cont[x.p.id]) && t.every(y => semAcento([x.p.nome, marcaDe(x.p), capacidadeDe(x.p), x.p.condicao, x.cat].join(" ")).includes(y));
       const l = temQtd.filter(passa), z = sem.filter(passa);
       $("#lista").innerHTML = (CATS_ESTOQUE.concat([...new Set(l.map(x => x.cat))].filter(c => !CATS_ESTOQUE.includes(c))).map(c => {
         const g = l.filter(x => x.cat === c); // produtos já vêm em ordem alfabética
@@ -1312,5 +1380,5 @@ export function criarGestao(k) {
     else return false;
     return true;
   }
-  return { D, COLECOES, abrir, recalcular, gravar, est, escolherPeca, htmlParcelas, lerParcelas, opsEntregaOS, opsDesfazerOS, cartoesInicio, porId };
+  return { D, COLECOES, abrir, recalcular, gravar, est, escolherPeca, nomeCap, htmlParcelas, lerParcelas, opsEntregaOS, opsDesfazerOS, cartoesInicio, porId };
 }

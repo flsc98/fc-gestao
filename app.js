@@ -9,10 +9,10 @@ import {
   getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult, onAuthStateChanged, signOut
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import { firebaseConfig, EMPRESA, DONOS } from "./firebase-config.js?v=1.0";
-import { criarGestao } from "./gestao.js?v=2.18";
+import { criarGestao } from "./gestao.js?v=2.19";
 import { criarDiagnostico } from "./diagnostico.js?v=2.12";
 
-const VERSAO = "2.18";
+const VERSAO = "2.19";
 const LOGO = `<img class="logo-img" src="imagens/logo.png" width="1152" height="266" alt="FC TECH">`;
 const LOGO_TOPO = `<img class="logo-topo" src="imagens/logo-topo.png" width="578" height="96" alt="FC TECH">`;
 const VAZIO_IMG = `<img class="vazio-img" src="imagens/lista-vazia.png" width="606" height="391" alt="">`;
@@ -863,7 +863,7 @@ function telaOrcamento(id) {
   });
   $("#addEst").onclick = () => gestao.escolherPeca((p, e) => {
     const c = Math.round(e.medio * 100) / 100;
-    adicionar({ desc: p.nome, custo: c, valor: Math.ceil(c * (1 + margem)), tipo: "peca", produtoId: p.id });
+    adicionar({ desc: gestao.nomeCap(p), custo: c, valor: Math.ceil(c * (1 + margem)), tipo: "peca", produtoId: p.id });
   });
   $("#addMao").onclick = () => modal(`<h2>Mão de obra</h2><label for="d">Descrição</label><input id="d" value="Mão de obra">
       <label for="h">Horas</label>${campoQtd(`id="h"`, 1, { min: 0.5, passo: 0.5 })}
